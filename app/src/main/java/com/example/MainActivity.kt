@@ -87,6 +87,8 @@ class MainActivity : ComponentActivity() {
                             val hasActiveEntitlement = customerInfo.entitlements.all.values.any { it.isActive }
                             if (hasActiveEntitlement) {
                                 viewModel.subscribePro()
+                            } else {
+                                viewModel.revokePro()
                             }
                         }
                     )

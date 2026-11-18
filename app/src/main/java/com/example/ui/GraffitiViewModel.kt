@@ -62,9 +62,16 @@ class GraffitiViewModel(
     private val _activePage = MutableStateFlow(AppNavigationPage.FREEHAND_CANVAS)
     val activePage: StateFlow<AppNavigationPage> = _activePage.asStateFlow()
 
-    // Rate Us prompt: Appears first thing on launch if not previously rated or dismissed
-    private val hasRatedOrDismissedRateUs = prefs.getBoolean("has_rated_or_dismissed_rate_us", false)
-    private val _showRateUsDialog = MutableStateFlow(!hasRatedOrDismissedRateUs)
+    // Rate Us prompt: shown after a successful save/export (not over active editing), once per session
+    private val _showRateUsDialog = MutableStateFlow(false)
+    private var rateUsPromptedThisSession = false
+
+    private fun maybePromptRateUs() {
+        if (rateUsPromptedThisSession) return
+        if (prefs.getBoolean("has_rated_or_dismissed_rate_us", false)) return
+        rateUsPromptedThisSession = true
+        _showRateUsDialog.value = true
+    }
     val showRateUsDialog: StateFlow<Boolean> = _showRateUsDialog.asStateFlow()
 
     fun openRateUsDialog() {
@@ -152,6 +159,13 @@ class GraffitiViewModel(
         prefs.edit().putBoolean("is_pro_subscribed", true).apply()
     }
 
+    /** Called when RevenueCat confirms there is no active entitlement (e.g. an expired annual plan). */
+    fun revokePro() {
+        if (com.example.BuildConfig.DEBUG) return
+        _isProSubscribed.value = false
+        prefs.edit().putBoolean("is_pro_subscribed", false).apply()
+    }
+
     fun purchasePro(activity: android.app.Activity? = null, onComplete: () -> Unit = {}) {
         val hasPlayStore = try {
             appContext.packageManager.getPackageInfo("com.android.vending", 0) != null
@@ -185,8 +199,8 @@ class GraffitiViewModel(
                                             error: com.revenuecat.purchases.PurchasesError,
                                             userCancelled: Boolean
                                         ) {
-                                            if (!userCancelled) {
-                                                // Allow testing on emulators / unprovisioned devices
+                                            // Never unlock VIP on a failed/declined purchase in release builds
+                                            if (!userCancelled && com.example.BuildConfig.DEBUG) {
                                                 subscribePro()
                                             }
                                             onComplete()
@@ -194,33 +208,36 @@ class GraffitiViewModel(
                                     }
                                 )
                             } else {
-                                // If offerings not yet configured in RevenueCat dashboard
-                                subscribePro()
+                                // Offerings not configured: only unlock in debug builds
+                                if (com.example.BuildConfig.DEBUG) subscribePro()
                                 onComplete()
                             }
                         }
 
                         override fun onError(error: com.revenuecat.purchases.PurchasesError) {
-                            // Billing unavailable on emulators, keep VIP active for local testing
-                            subscribePro()
+                            // Billing unavailable: only unlock VIP for local testing in debug builds
+                            if (com.example.BuildConfig.DEBUG) subscribePro()
                             onComplete()
                         }
                     }
                 )
             } catch (_: Exception) {
-                subscribePro()
+                if (com.example.BuildConfig.DEBUG) subscribePro()
                 onComplete()
             }
         } else {
-            // Emulators / dev environments without Google Play Store: automatically unlock VIP for seamless development & testing
-            subscribePro()
+            // Emulators / dev environments without Google Play Store: unlock VIP only in debug builds
+            if (com.example.BuildConfig.DEBUG) subscribePro()
             onComplete()
         }
     }
 
     fun restoreSubscription() {
-        _isProSubscribed.value = true
-        prefs.edit().putBoolean("is_pro_subscribed", true).apply()
+        // VIP is granted only after RevenueCat confirms an active entitlement (see callback below)
+        if (com.example.BuildConfig.DEBUG) {
+            _isProSubscribed.value = true
+            prefs.edit().putBoolean("is_pro_subscribed", true).apply()
+        }
         val hasPlayStore = try {
             appContext.packageManager.getPackageInfo("com.android.vending", 0) != null
         } catch (_: Exception) {
@@ -526,6 +543,7 @@ class GraffitiViewModel(
                     recordSaveUsed()
                     val freeNotice = if (!_isProSubscribed.value) " (1 free save used! Upgrade to VIP for unlimited saves)" else ""
                     onResult(true, "Saved to Pictures/GraffitiCreator ✔$freeNotice")
+                    maybePromptRateUs()
                 },
                 onFailure = { error ->
                     onResult(false, "Save failed: ${error.localizedMessage ?: "Unknown error"}")
@@ -561,6 +579,7 @@ class GraffitiViewModel(
                     recordSaveUsed()
                     val freeNotice = if (!_isProSubscribed.value) " (1 free save used)" else ""
                     onResult(true, "PDF saved to Downloads/GraffitiCreator ✔$freeNotice", uri)
+                    maybePromptRateUs()
                 },
                 onFailure = { error ->
                     onResult(false, "PDF generation failed: ${error.localizedMessage ?: "Unknown error"}", null)
@@ -630,6 +649,7 @@ class GraffitiViewModel(
                     recordSaveUsed()
                     val freeNotice = if (!_isProSubscribed.value) " (1 free save used! Upgrade to VIP for unlimited saves)" else ""
                     onResult(true, "Freehand tag saved to Pictures/GraffitiCreator ✔$freeNotice")
+                    maybePromptRateUs()
                 },
                 onFailure = { err ->
                     onResult(false, "Save failed: ${err.localizedMessage ?: "Unknown error"}")

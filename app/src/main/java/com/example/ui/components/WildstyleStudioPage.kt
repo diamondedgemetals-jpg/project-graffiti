@@ -422,93 +422,46 @@ fun WildstyleStudioPage(
             }
         }
 
-        // ---- 4. Graffiti Character Add-On (Incorporate into canvas if needed) ----
+        // ---- 4. Graffiti Character Add-On (compact single-row rack) ----
         Card(
             colors = CardDefaults.cardColors(containerColor = Color(0xFF161928)),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .padding(horizontal = 12.dp, vertical = 2.dp)
                 .border(
                     width = 1.dp,
                     color = if (config.mascot != MascotCharacter.NONE) Color(0xFFFF50B4).copy(alpha = 0.7f) else Color(0xFF2B3145),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(10.dp)
                 )
         ) {
-            Column(modifier = Modifier.padding(10.dp)) {
-                Row(
+            Column {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            tint = Color(0xFFFF50B4),
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "GRAFFITI CHARACTER ADD-ON",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 0.5.sp,
-                            color = Color.White
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (config.mascot != MascotCharacter.NONE) Color(0xFFFF50B4) else Color(0xFF282C40)
-                            ),
-                            shape = RoundedCornerShape(4.dp)
-                        ) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = Color(0xFFFF50B4),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = if (config.mascot != MascotCharacter.NONE) "ON CANVAS" else "ADD-ON",
-                                fontSize = 8.sp,
+                                text = "CHARACTER",
+                                fontSize = 9.sp,
                                 fontWeight = FontWeight.Black,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                color = Color(0xFFFF50B4),
+                                letterSpacing = 0.5.sp,
+                                modifier = Modifier.padding(end = 2.dp)
                             )
                         }
                     }
 
-                    // Mascot Position selector
-                    if (config.mascot != MascotCharacter.NONE) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            MascotPosition.values().forEach { pos ->
-                                val isPosSelected = config.mascotPosition == pos
-                                Text(
-                                    text = pos.displayName.take(5),
-                                    fontSize = 8.5.sp,
-                                    fontWeight = if (isPosSelected) FontWeight.Black else FontWeight.Bold,
-                                    color = if (isPosSelected) Color(0xFF00DCFF) else Color(0xFF7E8498),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(if (isPosSelected) Color(0xFF00DCFF).copy(alpha = 0.15f) else Color.Transparent)
-                                        .clickable { onUpdateConfig(config.copy(mascotPosition = pos)) }
-                                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Text(
-                    text = if (config.mascot != MascotCharacter.NONE)
-                        "Incorporate companion character with your letters • Tap below to change or remove"
-                    else
-                        "Incorporate street characters into your canvas if needed",
-                    fontSize = 9.sp,
-                    color = Color(0xFF8E95AA),
-                    modifier = Modifier.padding(vertical = 3.dp)
-                )
-
-                // Mascot selector chips
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
                     items(MascotCharacter.values()) { mascot ->
                         val isSelected = config.mascot == mascot
                         val isLocked = mascot.isPro && !isProSubscribed
@@ -521,68 +474,83 @@ fun WildstyleStudioPage(
                             MascotCharacter.STREET_BULLDOG -> "🐶"
                         }
 
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isSelected) Color(0xFF262C42) else Color(0xFF141622)
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier
-                                .clickable {
-                                    if (isLocked) {
-                                        onRequirePro()
-                                    } else {
-                                        onUpdateConfig(config.copy(mascot = mascot))
-                                    }
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                if (isLocked) {
+                                    onRequirePro()
+                                } else {
+                                    onUpdateConfig(config.copy(mascot = mascot))
                                 }
-                                .border(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = when {
-                                        isSelected -> Color(0xFFFF50B4)
-                                        isLocked -> Color(0xFF5A481B)
-                                        else -> Color(0xFF25293B)
-                                    },
-                                    shape = RoundedCornerShape(8.dp)
-                                )
-                                .testTag("mascot_select_${mascot.id}")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                            ) {
-                                Text(mascotEmoji, fontSize = 16.sp)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Column {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = mascot.displayName,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isSelected) Color.White else Color(0xFFB0B7CD)
-                                        )
-                                        if (isLocked) {
-                                            Spacer(modifier = Modifier.width(3.dp))
-                                            Icon(
-                                                imageVector = Icons.Default.Lock,
-                                                contentDescription = "VIP Locked",
-                                                tint = Color(0xFFFFDC00),
-                                                modifier = Modifier.size(9.dp)
-                                            )
-                                        }
-                                    }
+                            },
+                            label = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = mascot.tagTitle,
-                                        fontSize = 8.sp,
-                                        color = if (isSelected) Color(0xFFFF50B4) else Color(0xFF7E8498)
+                                        text = "$mascotEmoji ${mascot.displayName}",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = if (isSelected) FontWeight.Black else FontWeight.Normal
                                     )
+                                    if (isLocked) {
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.Lock,
+                                            contentDescription = "VIP Locked",
+                                            tint = Color(0xFFFFDC00),
+                                            modifier = Modifier.size(9.dp)
+                                        )
+                                    }
                                 }
-                            }
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Color(0xFFFF50B4).copy(alpha = 0.22f),
+                                selectedLabelColor = Color(0xFFFF50B4),
+                                containerColor = Color(0xFF141622),
+                                labelColor = Color(0xFFB0B7CD)
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSelected,
+                                borderColor = if (isLocked) Color(0xFF5A481B) else Color(0xFF25293B),
+                                selectedBorderColor = Color(0xFFFF50B4)
+                            ),
+                            modifier = Modifier.testTag("mascot_select_${mascot.id}")
+                        )
+                    }
+                }
+
+                // Position selector: only shown when a character is on the canvas
+                if (config.mascot != MascotCharacter.NONE) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 4.dp)
+                    ) {
+                        Text(
+                            text = "POSITION",
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFF7E8498)
+                        )
+                        MascotPosition.values().forEach { pos ->
+                            val isPosSelected = config.mascotPosition == pos
+                            Text(
+                                text = pos.displayName,
+                                fontSize = 9.sp,
+                                fontWeight = if (isPosSelected) FontWeight.Black else FontWeight.Bold,
+                                color = if (isPosSelected) Color(0xFF00DCFF) else Color(0xFF7E8498),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (isPosSelected) Color(0xFF00DCFF).copy(alpha = 0.15f) else Color.Transparent)
+                                    .clickable { onUpdateConfig(config.copy(mascotPosition = pos)) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
                         }
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(2.dp))
 
         // ---- 5. Custom Text / Name Input ----
         Card(
