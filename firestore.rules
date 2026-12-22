@@ -1,8 +1,203 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users/{userId}/wallet/{docId}
+    //   Server-authoritative wallet state written only via Cloud Functions Admin SDK.
+    //   Client reads own wallet; all client writes denied.
+    //
+    // Collection: users/{userId}/purchases/{purchaseId}
+    //   Server-verified Google Play purchase records written only via Cloud Functions Admin SDK.
+    //   Client reads own purchase history; all client writes denied.
+    //
+    // Collection: users/{userId}/token_events/{eventId}
+    //   Immutable append-only audit log for token grants and consumption.
+    //   Fields: eventId (string), uid (string), eventType (string), tokenKind (string),
+    //     delta (int), source (string), adUnitId (string), publisherId (string),
+    //     appVersionCode (int), platform (string), createdAt (int)
+    //
+    // Collection: users/{userId}/creations/{creationId}
+    //   User-owned graffiti pieces synced by GraffitiRepository.syncSingleToCloud().
+    //   Fields: id, userId, title, text, fontStyle, fillColorIndex, isGradient,
+    //     gradientColorIndex, outlineColorIndex, wallIndex, lean, splats, drips,
+    //     highlights, outlineThickness, shadowDepth, splatSeed, splatDensity, createdAt
+    //   Immutable fields: id, userId, createdAt
+    //
+    // Collection: ai_misconduct_reports/{reportId}
+    //   Create-only safety reports from AiMisconductReportService.
+    //
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string
+        && request.resource.data[field].size() >= minLen
+        && request.resource.data[field].size() <= maxLen;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidClientTokenEvent(userId, eventId) {
+      let allowed = [
+        'eventId', 'uid', 'eventType', 'tokenKind', 'delta',
+        'source', 'adUnitId', 'publisherId', 'appVersionCode',
+        'platform', 'createdAt'
+      ];
+      let d = request.resource.data;
+      return hasOnlyAllowedFields(allowed)
+        && hasRequiredFields(allowed)
+        && eventId is string && eventId.size() > 0 && eventId.size() <= 128
+        && d.eventId is string && d.eventId == eventId
+        && d.uid is string && d.uid == userId
+        && d.eventType in ['REWARDED_AD_GRANT', 'TOKEN_CONSUME']
+        && d.adUnitId is string && d.adUnitId.size() <= 120
+        && d.publisherId is string && d.publisherId.size() <= 64
+        && d.source is string && d.source.size() > 0 && d.source.size() <= 64
+        && d.platform == 'android'
+        && d.appVersionCode is int && d.appVersionCode > 0
+        && d.createdAt is int && d.createdAt > 0
+        && (
+          (d.eventType == 'REWARDED_AD_GRANT'
+            && d.delta == 1
+            && d.tokenKind == 'FREE_TOKEN'
+            && d.source == 'admob_rewarded'
+            && d.publisherId == 'pub-4285355284769713'
+            && d.adUnitId.size() > 0)
+          ||
+          (d.eventType == 'TOKEN_CONSUME'
+            && d.delta == -1
+            && d.tokenKind in ['FREE_TOKEN', 'SPRAY_CAN']
+            && d.source == 'nano_banana_ai'
+            && d.adUnitId == '')
+        );
+    }
+
+    function isValidCreation(userId, creationId) {
+      let allowed = [
+        'id', 'userId', 'title', 'text', 'fontStyle',
+        'fillColorIndex', 'isGradient', 'gradientColorIndex',
+        'outlineColorIndex', 'wallIndex', 'lean', 'splats',
+        'drips', 'highlights', 'outlineThickness', 'shadowDepth',
+        'splatSeed', 'splatDensity', 'createdAt'
+      ];
+      let d = request.resource.data;
+      return hasOnlyAllowedFields(allowed)
+        && hasRequiredFields(allowed)
+        && creationId is string && creationId.size() > 0 && creationId.size() <= 64
+        && d.id is string && d.id == creationId
+        && d.userId is string && d.userId == userId
+        && validStringLength('title', 0, 120)
+        && validStringLength('text', 0, 120)
+        && validStringLength('fontStyle', 1, 64)
+        && d.fillColorIndex is int && d.fillColorIndex >= 0 && d.fillColorIndex <= 100
+        && d.isGradient is bool
+        && d.gradientColorIndex is int && d.gradientColorIndex >= 0 && d.gradientColorIndex <= 100
+        && d.outlineColorIndex is int && d.outlineColorIndex >= 0 && d.outlineColorIndex <= 100
+        && d.wallIndex is int && d.wallIndex >= 0 && d.wallIndex <= 100
+        && d.lean is bool
+        && d.splats is bool
+        && d.drips is bool
+        && d.highlights is bool
+        && d.outlineThickness is number && d.outlineThickness >= 0 && d.outlineThickness <= 100
+        && d.shadowDepth is number && d.shadowDepth >= 0 && d.shadowDepth <= 100
+        && d.splatSeed is int
+        && d.splatDensity is int && d.splatDensity >= 0 && d.splatDensity <= 200
+        && d.createdAt is int && d.createdAt > 0;
+    }
+
+    function isValidAiMisconductReport(reportId) {
+      let allowed = [
+        'reportId', 'surface', 'category', 'details', 'promptExcerpt',
+        'modelName', 'userId', 'appVersionCode', 'appVersionName',
+        'platform', 'status', 'createdAt'
+      ];
+      let d = request.resource.data;
+      return hasOnlyAllowedFields(allowed)
+        && hasRequiredFields(allowed)
+        && reportId is string && reportId.size() > 0 && reportId.size() <= 128
+        && d.reportId == reportId
+        && d.surface in ['ai_mural', 'custom_character_sticker', 'ai_designer']
+        && d.category in [
+          'hate_or_harassment', 'violence_or_graphic', 'sexual_or_explicit',
+          'dangerous_or_illegal', 'ip_or_impersonation', 'other'
+        ]
+        && d.details is string && d.details.size() <= 500
+        && d.promptExcerpt is string && d.promptExcerpt.size() <= 200
+        && d.modelName is string && d.modelName.size() <= 120
+        && d.appVersionCode is int && d.appVersionCode > 0
+        && d.appVersionName is string && d.appVersionName.size() <= 32
+        && d.platform == 'android'
+        && d.status == 'OPEN'
+        && d.createdAt is int && d.createdAt > 0
+        && d.userId is string
+        && ((isAuthenticated() && d.userId == request.auth.uid)
+          || (request.auth == null && d.userId == 'anonymous'));
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{userId}/wallet/{docId} {
+      allow read: if isOwner(userId);
+      allow write: if false;
+    }
+
+    match /users/{userId}/purchases/{purchaseId} {
+      allow read: if isOwner(userId);
+      allow write: if false;
+    }
+
+    match /users/{userId}/token_events/{eventId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidClientTokenEvent(userId, eventId);
+      allow update, delete: if false;
+    }
+
     match /users/{userId}/creations/{creationId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidCreation(userId, creationId);
+      allow update: if isOwner(userId)
+        && isValidCreation(userId, creationId)
+        && areImmutableFieldsUnchanged(['id', 'userId', 'createdAt']);
+      allow delete: if isOwner(userId);
+    }
+
+    match /ai_misconduct_reports/{reportId} {
+      allow create: if isValidAiMisconductReport(reportId);
+      allow read, update, delete: if false;
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

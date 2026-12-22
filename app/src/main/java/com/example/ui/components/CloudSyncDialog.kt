@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,20 +11,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -35,10 +41,16 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -46,7 +58,13 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.credentials.CredentialManager
+import com.example.auth.AuthManager
+import com.example.data.GraffitiRepository
 import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -61,9 +79,24 @@ fun CloudSyncDialog(
     onSyncNow: () -> Unit,
     onOpenTerms: () -> Unit,
     onOpenPrivacy: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    enforceSecureFlag: Boolean = true
 ) {
-    Dialog(onDismissRequest = onDismiss) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var isDeleting by remember { mutableStateOf(false) }
+    var deleteErrorMessage by remember { mutableStateOf<String?>(null) }
+    var deleteSuccessMessage by remember { mutableStateOf<String?>(null) }
+
+    Dialog(
+        onDismissRequest = { if (!isDeleting) onDismiss() },
+        properties = DialogProperties(
+            securePolicy = if (enforceSecureFlag) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff,
+            dismissOnBackPress = !isDeleting,
+            dismissOnClickOutside = !isDeleting
+        )
+    ) {
         Card(
             colors = CardDefaults.cardColors(containerColor = Color(0xFF141724)),
             shape = RoundedCornerShape(20.dp),
@@ -76,6 +109,8 @@ fun CloudSyncDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp)
             ) {
                 // Header Row
@@ -101,6 +136,7 @@ fun CloudSyncDialog(
 
                     IconButton(
                         onClick = onDismiss,
+                        enabled = !isDeleting,
                         modifier = Modifier
                             .size(28.dp)
                             .testTag("btn_close_cloud_sync")
@@ -229,6 +265,7 @@ fun CloudSyncDialog(
 
                                 TextButton(
                                     onClick = onSignOut,
+                                    enabled = !isSyncing && !isDeleting,
                                     modifier = Modifier.testTag("btn_sign_out")
                                 ) {
                                     Text(
@@ -278,10 +315,15 @@ fun CloudSyncDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Action Button (Sign In or Sync Now)
+                // Action Button (Sign In or Sync Now + Delete Cloud Data & Account)
                 if (currentUser == null) {
                     Button(
-                        onClick = onSignIn,
+                        onClick = {
+                            deleteErrorMessage = null
+                            deleteSuccessMessage = null
+                            onSignIn()
+                        },
+                        enabled = !isDeleting,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color.White,
                             contentColor = Color.Black
@@ -308,7 +350,7 @@ fun CloudSyncDialog(
                 } else {
                     Button(
                         onClick = onSyncNow,
-                        enabled = !isSyncing,
+                        enabled = !isSyncing && !isDeleting,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF00DCFF),
                             contentColor = Color.Black
@@ -347,6 +389,96 @@ fun CloudSyncDialog(
                             )
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            deleteErrorMessage = null
+                            deleteSuccessMessage = null
+                            showDeleteConfirm = true
+                        },
+                        enabled = !isSyncing && !isDeleting,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = Color(0xFFFF6B8A)
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .testTag("btn_delete_cloud_account")
+                    ) {
+                        if (isDeleting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(15.dp),
+                                color = Color(0xFFFF6B8A),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Deleting Cloud Data & Account...",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.DeleteForever,
+                                contentDescription = null,
+                                tint = Color(0xFFFF6B8A),
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Delete Cloud Data & Account",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                deleteErrorMessage?.let { errorMsg ->
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF2B1520)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, Color(0xFFFF6B8A), RoundedCornerShape(10.dp))
+                            .testTag("cloud_sync_error_banner")
+                    ) {
+                        Text(
+                            text = errorMsg,
+                            fontSize = 11.sp,
+                            color = Color(0xFFFFB3C4),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+
+                deleteSuccessMessage?.let { successMsg ->
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF13261E)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, Color(0xFF8CFF50), RoundedCornerShape(10.dp))
+                            .testTag("cloud_sync_status_banner")
+                    ) {
+                        Text(
+                            text = successMsg,
+                            fontSize = 11.sp,
+                            color = Color(0xFFC8FFAD),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -363,8 +495,8 @@ fun CloudSyncDialog(
                         color = Color(0xFF8E95AA),
                         textDecoration = TextDecoration.Underline,
                         modifier = Modifier
-                            .clickable { onOpenTerms() }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .clickable(enabled = !isDeleting) { onOpenTerms() }
+                            .padding(horizontal = 8.dp, vertical = 8.dp)
                             .testTag("link_terms_from_cloud")
                     )
                     Text(
@@ -379,12 +511,92 @@ fun CloudSyncDialog(
                         color = Color(0xFF8E95AA),
                         textDecoration = TextDecoration.Underline,
                         modifier = Modifier
-                            .clickable { onOpenPrivacy() }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .clickable(enabled = !isDeleting) { onOpenPrivacy() }
+                            .padding(horizontal = 8.dp, vertical = 8.dp)
                             .testTag("link_privacy_from_cloud")
                     )
                 }
             }
         }
+    }
+
+    if (showDeleteConfirm && currentUser != null) {
+        AlertDialog(
+            onDismissRequest = { if (!isDeleting) showDeleteConfirm = false },
+            properties = DialogProperties(
+                securePolicy = if (enforceSecureFlag) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff,
+                dismissOnBackPress = !isDeleting,
+                dismissOnClickOutside = !isDeleting
+            ),
+            containerColor = Color(0xFF1B1F30),
+            titleContentColor = Color.White,
+            textContentColor = Color(0xFFD0D6E6),
+            title = {
+                Text(
+                    text = "Delete Cloud Data & Account?",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Black
+                )
+            },
+            text = {
+                Text(
+                    text = "This permanently deletes all synced creations in Firebase Cloud Firestore for ${currentUser.email ?: "your Google account"} and deletes your Firebase Authentication account. Local artwork saved on this device will be kept.",
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDeleting,
+                    onClick = { showDeleteConfirm = false },
+                    modifier = Modifier.testTag("btn_cancel_delete_account")
+                ) {
+                    Text("Cancel", color = Color(0xFF8E95AA))
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isDeleting,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFFF4D6D),
+                        contentColor = Color.White
+                    ),
+                    onClick = {
+                        showDeleteConfirm = false
+                        isDeleting = true
+                        deleteErrorMessage = null
+                        deleteSuccessMessage = null
+                        val credentialManager = CredentialManager.create(context)
+                        AuthManager.deleteAccount(
+                            context = context,
+                            credentialManager = credentialManager,
+                            beforeUserDelete = { GraffitiRepository.deleteAllCloudData(context) },
+                            onSuccess = {
+                                context.getSharedPreferences("graffiti_creator_prefs", Context.MODE_PRIVATE)
+                                    .edit()
+                                    .remove("last_cloud_sync_time")
+                                    .apply()
+                                isDeleting = false
+                                deleteSuccessMessage = "Cloud data and account permanently deleted. Local artwork on this device was kept."
+                                onSignOut()
+                            },
+                            onRequiresRecentLogin = { msg ->
+                                isDeleting = false
+                                deleteErrorMessage = msg
+                            },
+                            onError = { msg ->
+                                isDeleting = false
+                                deleteErrorMessage = msg
+                            },
+                            scope = scope
+                        )
+                    },
+                    modifier = Modifier.testTag("btn_confirm_delete_account")
+                ) {
+                    Text("Delete Permanently", fontWeight = FontWeight.Bold)
+                }
+            },
+            modifier = Modifier.testTag("dialog_confirm_delete_account")
+        )
     }
 }

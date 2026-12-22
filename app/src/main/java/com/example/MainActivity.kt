@@ -1,8 +1,10 @@
 package com.example
 
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -10,12 +12,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.example.ai.configureAppCheck
 import com.example.data.GraffitiDatabase
+import com.example.data.GraffitiFontRepository
 import com.example.data.GraffitiRepository
 import com.example.ui.GraffitiScreen
 import com.example.ui.GraffitiViewModel
 import com.example.ui.GraffitiViewModelFactory
 import com.example.ui.theme.MyApplicationTheme
+import kotlinx.coroutines.launch
 
 import com.revenuecat.purchases.LogHandler
 import com.revenuecat.purchases.LogLevel
@@ -40,11 +48,33 @@ class MainActivity : ComponentActivity() {
             }
         } else null
         val repository = GraffitiRepository(database.graffitiDao(), firestore)
-        GraffitiViewModelFactory(repository, applicationContext)
+        val fontRepository = GraffitiFontRepository(database.graffitiFontDao())
+        GraffitiViewModelFactory(repository, applicationContext, fontRepository)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Enforce FLAG_SECURE before initial render until paid access state is evaluated.
+        window.setFlags(
+            android.view.WindowManager.LayoutParams.FLAG_SECURE,
+            android.view.WindowManager.LayoutParams.FLAG_SECURE
+        )
         super.onCreate(savedInstanceState)
+
+        activeInstance = java.lang.ref.WeakReference(this)
+        applyWindowSecure(!viewModel.hasPaidAccess.value)
+
+        // Dynamically update FLAG_SECURE whenever paid access changes (e.g. purchase/restore/expiry)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.hasPaidAccess.collect { hasPaid ->
+                    applyWindowSecure(!hasPaid)
+                }
+            }
+        }
+
+        // STEP 1: Configure App Check with launch intent before any UI or Firebase operations
+        configureAppCheck(this, intent)
+        com.example.engage.EngageDeepLinkRouter.dispatch(intent)
 
         val hasGooglePlayStore = try {
             packageManager.getPackageInfo("com.android.vending", 0) != null
@@ -52,7 +82,7 @@ class MainActivity : ComponentActivity() {
             false
         }
 
-        // Initialize RevenueCat Purchases SDK (graceful fallback on emulators / devices without Google Play Billing)
+        // Initialize RevenueCat Purchases SDK + Google Play Billing sync
         try {
             // Intercept and redirect internal BILLING_UNAVAILABLE errors from Log.e to Log.d on emulators
             Purchases.logHandler = object : LogHandler {
@@ -75,24 +105,79 @@ class MainActivity : ComponentActivity() {
             Purchases.logLevel = LogLevel.WARN
 
             if (hasGooglePlayStore) {
-                Purchases.configure(
-                    PurchasesConfiguration.Builder(this, "goog_HxWDJmqOznArjjBodojfjrlwHVk").build()
-                )
+                if (!Purchases.isConfigured) {
+                    Purchases.configure(
+                        PurchasesConfiguration.Builder(
+                            this,
+                            com.example.billing.GraffitiBillingManager.REVENUECAT_PUBLIC_API_KEY
+                        ).build()
+                    )
+                }
                 if (Purchases.isConfigured) {
                     Purchases.sharedInstance.getCustomerInfoWith(
                         onError = { error ->
                             android.util.Log.d("MainActivity", "RevenueCat: Billing status info (${error.code})")
+                            com.example.billing.GraffitiBillingManager.verifyActivePlayPurchasesResult(
+                                context = applicationContext,
+                                onResult = { result ->
+                                    when (result) {
+                                        is com.example.billing.PlayPurchaseVerificationResult.Verified -> {
+                                            val verifiedTier = result.tier
+                                            if (verifiedTier != null) {
+                                                if (com.example.billing.GraffitiBillingManager.hasLocalPaidCreditPack(applicationContext)) {
+                                                    viewModel.reloadWalletFromPrefs()
+                                                }
+                                                viewModel.setSubscriptionTier(verifiedTier)
+                                            } else if (com.example.billing.GraffitiBillingManager.hasLocalPaidCreditPack(applicationContext)) {
+                                                viewModel.reloadWalletFromPrefs()
+                                            }
+                                        }
+                                        is com.example.billing.PlayPurchaseVerificationResult.Unavailable -> {
+                                            android.util.Log.w("MainActivity", "Play Billing check unavailable (${result.reason}); keeping cached entitlement state")
+                                        }
+                                    }
+                                }
+                            )
                         },
                         onSuccess = { customerInfo ->
-                            val hasActiveEntitlement = customerInfo.entitlements.all.values.any { it.isActive }
-                            if (hasActiveEntitlement) {
-                                viewModel.subscribePro()
+                            val hasRcActive = customerInfo.entitlements.all.values.any { it.isActive } ||
+                                customerInfo.activeSubscriptions.isNotEmpty() ||
+                                customerInfo.allPurchasedProductIds.any { com.example.billing.GraffitiBillingManager.isLifetimeSku(it) }
+                            val hasPaidNonSub = com.example.billing.GraffitiBillingManager.hasPaidConsumableTransaction(customerInfo)
+                            if (hasRcActive || hasPaidNonSub) {
+                                viewModel.updateSubscriptionFromCustomerInfo(customerInfo)
+                            } else {
+                                // Double-check Google Play BillingClient directly before revoking VIP so valid Play purchases are never lost
+                                com.example.billing.GraffitiBillingManager.verifyActivePlayPurchasesResult(
+                                    context = applicationContext,
+                                    onResult = { result ->
+                                        when (result) {
+                                            is com.example.billing.PlayPurchaseVerificationResult.Verified -> {
+                                                val verifiedTier = result.tier
+                                                if (verifiedTier != null) {
+                                                    if (com.example.billing.GraffitiBillingManager.hasLocalPaidCreditPack(applicationContext)) {
+                                                        viewModel.reloadWalletFromPrefs()
+                                                    }
+                                                    viewModel.setSubscriptionTier(verifiedTier)
+                                                } else {
+                                                    viewModel.revokePro()
+                                                    if (com.example.billing.GraffitiBillingManager.hasLocalPaidCreditPack(applicationContext)) {
+                                                        viewModel.reloadWalletFromPrefs()
+                                                    }
+                                                }
+                                            }
+                                            is com.example.billing.PlayPurchaseVerificationResult.Unavailable -> {
+                                                android.util.Log.w("MainActivity", "Play Billing unavailable (${result.reason}); skipping revokePro to protect valid purchases")
+                                            }
+                                        }
+                                    }
+                                )
                             }
                         }
                     )
                 }
             } else {
-                android.util.Log.d("MainActivity", "Running on environment without Google Play Store; using local VIP fallback")
+                android.util.Log.d("MainActivity", "Running on environment without Google Play Store")
             }
         } catch (e: Exception) {
             android.util.Log.w("MainActivity", "RevenueCat initialization notice: ${e.message}")
@@ -109,11 +194,16 @@ class MainActivity : ComponentActivity() {
                 || android.os.Build.HARDWARE.contains("goldfish")
                 || android.os.Build.HARDWARE.contains("ranchu"))
 
+        val appOpenAdManager = (application as? GraffitiApp)?.appOpenAdManager
+        appOpenAdManager?.isAdFree = { viewModel.isAdFree.value || viewModel.wallet.value.isAdFree }
+
         // Initialize Google Mobile Ads (AdMob) only on real devices with Google Play Store
         if (hasGooglePlayStore && !isEmulator) {
             try {
-                com.google.android.gms.ads.MobileAds.initialize(this) { status ->
-                    android.util.Log.d("MainActivity", "AdMob initialized")
+                com.example.ads.AdsConsent.gather(this)
+                com.example.ads.AdsConsent.whenReady {
+                    appOpenAdManager?.loadAd()
+                    com.example.ads.RewardedAdManager.loadAd(this)
                 }
             } catch (e: Exception) {
                 android.util.Log.w("MainActivity", "AdMob initialization notice: ${e.message}")
@@ -122,12 +212,37 @@ class MainActivity : ComponentActivity() {
             android.util.Log.d("MainActivity", "AdMob initialization bypassed on emulator environment")
         }
 
-        // Block screenshots and screen recordings
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE
+        // Android 7–9 (API 24–28): saving to Pictures/Downloads needs WRITE_EXTERNAL_STORAGE at runtime.
+        // Android 10+ uses scoped MediaStore writes and needs no permission.
+        if (android.os.Build.VERSION.SDK_INT <= android.os.Build.VERSION_CODES.P &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                this, android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            androidx.core.app.ActivityCompat.requestPermissions(
+                this, arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 1001
+            )
+        }
+
+        // Initialize Google Play Engage SDK dynamic receiver and periodic background publishing
+        try {
+            com.example.engage.EngageBroadcastReceiver.register(this)
+            com.example.engage.EngagePublisher.scheduleAllPeriodic(this)
+        } catch (e: Throwable) {
+            android.util.Log.w("MainActivity", "Engage SDK init notice: ${e.message}")
+        }
+
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
-        enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes.layoutInDisplayCutoutMode =
+                android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         setContent {
             MyApplicationTheme(darkTheme = true) {
                 Surface(
@@ -137,6 +252,67 @@ class MainActivity : ComponentActivity() {
                     GraffitiScreen(viewModel = viewModel)
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        com.example.engage.EngageDeepLinkRouter.dispatch(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyWindowSecure(!viewModel.hasPaidAccess.value)
+    }
+
+    /**
+     * Dynamically applies or clears FLAG_SECURE on the window:
+     * enforced for non-paying users (`enabled = true`), lifted once any paid purchase is active (`enabled = false`).
+     */
+    fun applyWindowSecure(enabled: Boolean = true) {
+        runOnUiThread {
+            try {
+                if (enabled) {
+                    window.setFlags(
+                        android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                        android.view.WindowManager.LayoutParams.FLAG_SECURE
+                    )
+                } else {
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("MainActivity", "Failed to update FLAG_SECURE (enabled=$enabled): ${e.message}")
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (activeInstance?.get() == this) {
+            activeInstance = null
+        }
+    }
+
+    companion object {
+        const val PREFS_NAME = "graffiti_prefs"
+        const val PREF_KEY_SECURE_FLAG = "secure_flag_enabled"
+        private var activeInstance: java.lang.ref.WeakReference<MainActivity>? = null
+
+        fun getInstance(): MainActivity? = activeInstance?.get()
+
+        /**
+         * Persists and applies the FLAG_SECURE preference (defaults to true for non-paying users).
+         */
+        fun setSecureFlag(context: android.content.Context, enabled: Boolean) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            prefs.edit().putBoolean(PREF_KEY_SECURE_FLAG, enabled).apply()
+            getInstance()?.applyWindowSecure(enabled)
+        }
+
+        fun isSecureFlagEnabled(context: android.content.Context): Boolean {
+            val prefs = context.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            return prefs.getBoolean(PREF_KEY_SECURE_FLAG, true)
         }
     }
 }

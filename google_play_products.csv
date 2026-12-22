@@ -1,0 +1,6 @@
+product_id,product_type,purchase_type,base_plan_id,billing_period,publish_state,price_usd,price_micros,currency,entitlement_id,credits_granted,ad_free,title,description
+annual_street_king_499,subs,auto_renewing,annual-base,P1Y,ACTIVE,4.99,4990000,USD,annual_street_king_499,45,false,Street King Annual,"Full Freehand & Wildstyle Studio + 45 Nano Banana 2.1 AI credits every year + HD exports & printable poster PDFs"
+annual_all_city_legend_999,subs,auto_renewing,annual-base,P1Y,ACTIVE,9.99,9990000,USD,annual_all_city_legend_999,110,true,All-City Legend Annual,"100% Ad-Free Studio + all tools/walls/mascots + 110 Nano Banana 2.1 AI credits every renewal year + commercial rights"
+lifetime_all_city_legend_2199,inapp,non_consumable,,LIFETIME,ACTIVE,21.99,21990000,USD,lifetime_all_city_legend_2199,110,true,All-City Legend Pass,"Single one-time lifetime studio unlock + 100% Ad-Free + 110 Nano Banana 2.1 AI credits + all blueprint mixers"
+credits_refill_50_299,inapp,consumable,,ONE_TIME,ACTIVE,2.99,2990000,USD,,50,false,6-Pack AI Spray Cans,"Consumable refill granting +50 Nano Banana 2.1 AI paint credits that never expire"
+credits_refill_180_699,inapp,consumable,,ONE_TIME,ACTIVE,6.99,6990000,USD,,180,false,Pro Crate AI Spray Cans,"Best-value consumable refill granting +180 Nano Banana 2.1 AI paint credits that never expire"

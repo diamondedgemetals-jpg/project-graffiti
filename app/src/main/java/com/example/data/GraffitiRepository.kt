@@ -5,10 +5,13 @@ import com.example.model.GraffitiFontStyle
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 class GraffitiRepository(
     private val graffitiDao: GraffitiDao,
@@ -132,6 +135,85 @@ class GraffitiRepository(
         } catch (e: Exception) {
             Log.e("GraffitiRepo", "Sync error", e)
             Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAllCloudCreations(): Result<Int> = withContext(Dispatchers.IO) {
+        val uid = runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Please sign in with Google before deleting cloud data."))
+        val db = firestore
+            ?: return@withContext Result.failure(IllegalStateException("Cloud Firestore is not initialized."))
+        deleteCloudCreationsForUser(db, uid)
+    }
+
+    companion object {
+        private const val DELETE_BATCH_LIMIT = 450L
+        private const val DELETE_TIMEOUT_MS = 20_000L
+
+        fun getFirestore(context: android.content.Context): FirebaseFirestore? {
+            val dbId = try {
+                context.getString(com.example.R.string.firestore_database_id)
+            } catch (_: Exception) {
+                null
+            }
+            if (dbId.isNullOrBlank()) return null
+            return try {
+                FirebaseFirestore.getInstance(dbId)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        suspend fun deleteAllCloudData(
+            context: android.content.Context,
+            firestore: FirebaseFirestore? = getFirestore(context)
+        ): Result<Unit> = withContext(Dispatchers.IO) {
+            val uid = runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull()
+                ?: return@withContext Result.failure(IllegalStateException("Please sign in with Google before deleting cloud data."))
+            val db = firestore
+                ?: return@withContext Result.failure(IllegalStateException("Cloud Firestore is not initialized."))
+            deleteCloudCreationsForUser(db, uid).map { Unit }
+        }
+
+        internal suspend fun deleteCloudCreationsForUser(
+            db: FirebaseFirestore,
+            uid: String
+        ): Result<Int> = withContext(Dispatchers.IO) {
+            try {
+                var deletedCount = 0
+                val collectionRef = db.collection("users").document(uid).collection("creations")
+                withTimeout(DELETE_TIMEOUT_MS) {
+                    while (true) {
+                        val snapshot = collectionRef
+                            .limit(DELETE_BATCH_LIMIT)
+                            .get(com.google.firebase.firestore.Source.SERVER)
+                            .await()
+                        if (snapshot.isEmpty) break
+                        val batch = db.batch()
+                        for (doc in snapshot.documents) {
+                            batch.delete(doc.reference)
+                        }
+                        batch.commit().await()
+                        deletedCount += snapshot.size()
+                    }
+                }
+                Result.success(deletedCount)
+            } catch (e: TimeoutCancellationException) {
+                Log.w("GraffitiRepo", "Cloud delete timed out", e)
+                Result.failure(Exception("Network timeout while deleting cloud data. Check your connection and try again."))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: com.google.firebase.firestore.FirebaseFirestoreException) {
+                val msg = if (e.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    "You appear to be offline. Connect to the internet to delete your cloud data and account."
+                } else {
+                    e.localizedMessage ?: "Failed to delete cloud data."
+                }
+                Result.failure(Exception(msg, e))
+            } catch (e: Exception) {
+                Log.e("GraffitiRepo", "Cloud delete failed", e)
+                Result.failure(Exception(e.localizedMessage ?: "Failed to delete cloud data.", e))
+            }
         }
     }
 }

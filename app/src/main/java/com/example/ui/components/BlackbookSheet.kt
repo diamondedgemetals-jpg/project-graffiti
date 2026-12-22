@@ -19,15 +19,23 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -36,18 +44,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.example.data.SavedGraffiti
 import com.example.model.GraffitiPalettes
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.text.style.TextDecoration
 import com.google.firebase.auth.FirebaseUser
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,15 +68,24 @@ fun BlackbookBottomSheet(
     onOpenCloudSync: () -> Unit = {},
     onOpenTerms: () -> Unit = {},
     onOpenPrivacy: () -> Unit = {},
+    enforceSecureFlag: Boolean = true,
+    hasPaidAccess: Boolean = !enforceSecureFlag,
+    onShare: ((SavedGraffiti) -> Unit)? = null,
+    onExport: ((SavedGraffiti) -> Unit)? = null,
+    onRequirePro: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isSecureMode = enforceSecureFlag || !hasPaidAccess
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Color(0xFF161822),
         dragHandle = null,
+        properties = ModalBottomSheetProperties(
+            securePolicy = if (isSecureMode) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff
+        ),
         modifier = modifier
     ) {
         Column(
@@ -184,10 +199,27 @@ fun BlackbookBottomSheet(
                     items(savedList, key = { it.id }) { item ->
                         BlackbookItem(
                             item = item,
+                            hasPaidAccess = hasPaidAccess,
                             onLoad = {
                                 onLoad(item)
                                 onDismiss()
                             },
+                            onShare = {
+                                if (hasPaidAccess) {
+                                    onShare?.invoke(item)
+                                } else {
+                                    onRequirePro()
+                                }
+                            },
+                            onExport = if (onExport != null) {
+                                {
+                                    if (hasPaidAccess) {
+                                        onExport(item)
+                                    } else {
+                                        onRequirePro()
+                                    }
+                                }
+                            } else null,
                             onDelete = { onDelete(item.id) }
                         )
                     }
@@ -238,12 +270,16 @@ fun BlackbookBottomSheet(
 @Composable
 private fun BlackbookItem(
     item: SavedGraffiti,
+    hasPaidAccess: Boolean,
     onLoad: () -> Unit,
+    onShare: () -> Unit,
+    onExport: (() -> Unit)?,
     onDelete: () -> Unit
 ) {
     val dateStr = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(item.createdAt))
     val fillColor = GraffitiPalettes.FILLS.getOrElse(item.fillColorIndex) { GraffitiPalettes.FILLS[0] }.color
     val outlineColor = GraffitiPalettes.OUTLINES.getOrElse(item.outlineColorIndex) { GraffitiPalettes.OUTLINES[0] }.color
+    val isNanoBananaAi = item.fontStyleName == SavedGraffiti.FONT_STYLE_NANO_BANANA_AI
 
     Card(
         colors = CardDefaults.cardColors(containerColor = Color(0xFF1E212E)),
@@ -270,16 +306,69 @@ private fun BlackbookItem(
             Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = item.text,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 15.sp,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isNanoBananaAi) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF2D2512)),
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier
+                                .border(1.dp, Color(0xFFFFDC00), RoundedCornerShape(4.dp))
+                                .testTag("badge_blackbook_ai_${item.id}")
+                        ) {
+                            Text(
+                                text = "🍌 AI",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFFFFDC00),
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
-                    text = item.text,
-                    fontWeight = FontWeight.Black,
-                    fontSize = 15.sp,
-                    color = Color.White
-                )
-                Text(
-                    text = "${item.fontStyleName} • $dateStr",
+                    text = if (isNanoBananaAi) "Nano Banana AI • $dateStr" else "${item.fontStyleName} • $dateStr",
                     fontSize = 11.sp,
-                    color = Color(0xFF7E8498)
+                    color = Color(0xFF7E8498),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (onExport != null) {
+                IconButton(
+                    onClick = onExport,
+                    modifier = Modifier.testTag("export_saved_${item.id}")
+                ) {
+                    Icon(
+                        imageVector = if (hasPaidAccess) Icons.Default.SaveAlt else Icons.Default.Lock,
+                        contentDescription = if (hasPaidAccess) "Export saved piece" else "Paid access required to export",
+                        tint = if (hasPaidAccess) Color(0xFF8CFF50) else Color(0xFFFFDC00),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onShare,
+                modifier = Modifier.testTag("share_saved_${item.id}")
+            ) {
+                Icon(
+                    imageVector = if (hasPaidAccess) Icons.Default.Share else Icons.Default.Lock,
+                    contentDescription = if (hasPaidAccess) "Share saved piece" else "Paid access required to share",
+                    tint = if (hasPaidAccess) Color(0xFF00DCFF) else Color(0xFFFFDC00),
+                    modifier = Modifier.size(19.dp)
                 )
             }
 

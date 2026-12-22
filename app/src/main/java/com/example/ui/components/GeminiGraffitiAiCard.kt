@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.TipsAndUpdates
@@ -54,11 +56,17 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ai.AI_UNAVAILABLE_MESSAGE
+import com.example.ai.AiReportSurface
 import com.example.ai.GeminiGraffitiDesign
 import com.example.ai.GeminiGraffitiService
+import com.example.ai.NanoBananaService
 import com.example.model.GraffitiConfig
+import com.example.model.UserWalletState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -66,6 +74,14 @@ fun GeminiGraffitiAiCard(
     currentConfig: GraffitiConfig,
     onApplyDesign: (GraffitiConfig) -> Unit,
     onSwitchToDrawingCanvas: () -> Unit,
+    wallet: UserWalletState = UserWalletState(),
+    isGeneratingCharacter: Boolean = false,
+    isExternalAiBusy: Boolean = false,
+    onGenerateDesign: ((String, (GeminiGraffitiDesign?) -> Unit) -> Unit)? = null,
+    onSuggestTags: ((String, (List<String>) -> Unit) -> Unit)? = null,
+    onGenerateCustomCharacter: ((String, Boolean, (Boolean, String) -> Unit) -> Unit)? = null,
+    onRequirePro: (String) -> Unit = {},
+    onReportAi: (AiReportSurface, String, String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
@@ -76,7 +92,20 @@ fun GeminiGraffitiAiCard(
     var lastGeneratedDesign by remember { mutableStateOf<GeminiGraffitiDesign?>(null) }
     var suggestedTags by remember { mutableStateOf<List<String>>(emptyList()) }
     var isGeneratingTags by remember { mutableStateOf(false) }
+    var onSprayCan by remember { mutableStateOf(false) }
+    var isLocalGeneratingCharacter by remember { mutableStateOf(false) }
+    var characterStatus by remember { mutableStateOf<String?>(null) }
+    var aiErrorStatus by remember { mutableStateOf<String?>(null) }
     var isExpanded by remember { mutableStateOf(false) }
+
+    val effectiveGeneratingCharacter = isGeneratingCharacter || isLocalGeneratingCharacter
+    val isAnyAiBusy = isGenerating || isGeneratingTags || effectiveGeneratingCharacter || isExternalAiBusy
+    val outOfCreditsMsg = if (!wallet.hasPaidAccess) {
+        "🔒 AI Studio requires a paid plan or AI Spray Can pack."
+    } else {
+        "🔒 Out of AI Paint spray cans. Top up or activate BYOK."
+    }
+    fun hasAiQuota(): Boolean = wallet.hasPaidAccess && (wallet.canUseByok || wallet.aiCredits > 0)
 
     val quickConcepts = listOf(
         "☣️ Toxic Acid Drip" to "Toxic lime green acid drip burner with neon magenta halo and radioactive mist",
@@ -112,7 +141,12 @@ fun GeminiGraffitiAiCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 6.dp)
+                ) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -143,20 +177,105 @@ fun GeminiGraffitiAiCard(
                         Text(
                             text = "Smart Custom Graffiti Graphic & Character Generator",
                             fontSize = 9.sp,
-                            color = Color(0xFF00DCFF)
+                            color = Color(0xFF00DCFF),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = when {
+                                !wallet.hasPaidAccess -> Color(0xFF331B26)
+                                wallet.canUseByok -> Color(0xFF192A22)
+                                wallet.aiCredits > 0 -> Color(0xFF232638)
+                                else -> Color(0xFF331B26)
+                            }
+                        ),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.testTag("gemini_ai_credits_badge")
+                    ) {
+                        Text(
+                            text = when {
+                                !wallet.hasPaidAccess -> "🔒 AI LOCKED"
+                                wallet.canUseByok -> "🔑 ∞ AI"
+                                wallet.aiCredits > 0 -> "🍌 ${wallet.aiCredits} AI"
+                                else -> "🔒 0 LEFT"
+                            },
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = when {
+                                !wallet.hasPaidAccess -> Color(0xFFFF50B4)
+                                wallet.canUseByok -> Color(0xFF8CFF50)
+                                wallet.aiCredits > 0 -> Color(0xFFFFDC00)
+                                else -> Color(0xFFFF50B4)
+                            },
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Text(
+                        text = if (isExpanded) "HIDE" else "SHOW",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF8E95AA),
+                        modifier = Modifier
+                            .clickable { isExpanded = !isExpanded }
+                            .padding(4.dp)
+                            .testTag("toggle_gemini_ai_card")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Dedicated non-crowding row below header subtitle for Report AI
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text(
-                    text = if (isExpanded) "HIDE" else "SHOW",
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = if (wallet.hasPaidAccess) "AI Designer & Character Tools" else "Paid plan or refill unlocks AI • Report free",
+                    fontSize = 8.5.sp,
                     color = Color(0xFF8E95AA),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .clickable { isExpanded = !isExpanded }
-                        .padding(4.dp)
+                        .weight(1f)
+                        .padding(end = 6.dp)
                 )
+
+                OutlinedButton(
+                    onClick = {
+                        onReportAi(
+                            AiReportSurface.AI_DESIGNER,
+                            userPrompt,
+                            GeminiGraffitiService.MODEL
+                        )
+                    },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF6B8A)),
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier
+                        .height(28.dp)
+                        .testTag("btn_report_gemini_ai")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Flag,
+                        contentDescription = "Report AI",
+                        tint = Color(0xFFFF6B8A),
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Report AI",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1
+                    )
+                }
             }
 
             AnimatedVisibility(visible = isExpanded) {
@@ -197,6 +316,7 @@ fun GeminiGraffitiAiCard(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 56.dp)
                             .testTag("gemini_prompt_input")
                     )
 
@@ -220,16 +340,46 @@ fun GeminiGraffitiAiCard(
                         items(quickConcepts) { (label, promptText) ->
                             FilterChip(
                                 selected = userPrompt == promptText,
+                                enabled = !isAnyAiBusy,
                                 onClick = {
+                                    if (isAnyAiBusy) return@FilterChip
+                                    if (!hasAiQuota()) {
+                                        onRequirePro(outOfCreditsMsg)
+                                        return@FilterChip
+                                    }
                                     userPrompt = promptText
+                                    aiErrorStatus = null
+                                    characterStatus = null
                                     // Auto generate when tapped
-                                    scope.launch {
+                                    if (onGenerateDesign != null) {
                                         isGenerating = true
-                                        val result = GeminiGraffitiService.generateCustomGraffiti(promptText, currentConfig)
-                                        isGenerating = false
-                                        result.onSuccess { design ->
-                                            lastGeneratedDesign = design
-                                            onApplyDesign(design.toGraffitiConfig(currentConfig))
+                                        onGenerateDesign(promptText) { design ->
+                                            isGenerating = false
+                                            if (design != null) {
+                                                lastGeneratedDesign = design
+                                                onApplyDesign(design.toGraffitiConfig(currentConfig))
+                                            } else {
+                                                aiErrorStatus = AI_UNAVAILABLE_MESSAGE
+                                            }
+                                        }
+                                    } else {
+                                        scope.launch {
+                                            isGenerating = true
+                                            try {
+                                                val result = GeminiGraffitiService.generateCustomGraffiti(promptText, currentConfig)
+                                                result.onSuccess { design ->
+                                                    lastGeneratedDesign = design
+                                                    onApplyDesign(design.toGraffitiConfig(currentConfig))
+                                                }.onFailure {
+                                                    aiErrorStatus = AI_UNAVAILABLE_MESSAGE
+                                                }
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (_: Exception) {
+                                                aiErrorStatus = AI_UNAVAILABLE_MESSAGE
+                                            } finally {
+                                                isGenerating = false
+                                            }
                                         }
                                     }
                                 },
@@ -241,7 +391,7 @@ fun GeminiGraffitiAiCard(
                                     selectedLabelColor = Color.Black
                                 ),
                                 border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
+                                    enabled = !isAnyAiBusy,
                                     selected = userPrompt == promptText,
                                     borderColor = Color(0xFF2A2E44),
                                     selectedBorderColor = Color(0xFF00DCFF)
@@ -259,19 +409,48 @@ fun GeminiGraffitiAiCard(
                     ) {
                         Button(
                             onClick = {
+                                if (isAnyAiBusy) return@Button
                                 focusManager.clearFocus()
-                                scope.launch {
+                                if (!hasAiQuota()) {
+                                    onRequirePro(outOfCreditsMsg)
+                                    return@Button
+                                }
+                                val prompt = userPrompt.ifBlank { "Dynamic colorful street wildstyle with aerosol spray mist and character" }
+                                aiErrorStatus = null
+                                characterStatus = null
+                                if (onGenerateDesign != null) {
                                     isGenerating = true
-                                    val prompt = userPrompt.ifBlank { "Dynamic colorful street wildstyle with aerosol spray mist and character" }
-                                    val result = GeminiGraffitiService.generateCustomGraffiti(prompt, currentConfig)
-                                    isGenerating = false
-                                    result.onSuccess { design ->
-                                        lastGeneratedDesign = design
-                                        onApplyDesign(design.toGraffitiConfig(currentConfig))
+                                    onGenerateDesign(prompt) { design ->
+                                        isGenerating = false
+                                        if (design != null) {
+                                            lastGeneratedDesign = design
+                                            onApplyDesign(design.toGraffitiConfig(currentConfig))
+                                        } else {
+                                            aiErrorStatus = AI_UNAVAILABLE_MESSAGE
+                                        }
+                                    }
+                                } else {
+                                    scope.launch {
+                                        isGenerating = true
+                                        try {
+                                            val result = GeminiGraffitiService.generateCustomGraffiti(prompt, currentConfig)
+                                            result.onSuccess { design ->
+                                                lastGeneratedDesign = design
+                                                onApplyDesign(design.toGraffitiConfig(currentConfig))
+                                            }.onFailure {
+                                                aiErrorStatus = AI_UNAVAILABLE_MESSAGE
+                                            }
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Exception) {
+                                            aiErrorStatus = AI_UNAVAILABLE_MESSAGE
+                                        } finally {
+                                            isGenerating = false
+                                        }
                                     }
                                 }
                             },
-                            enabled = !isGenerating,
+                            enabled = !isAnyAiBusy,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0xFF00DCFF),
                                 contentColor = Color.Black
@@ -303,17 +482,48 @@ fun GeminiGraffitiAiCard(
 
                         OutlinedButton(
                             onClick = {
-                                scope.launch {
+                                if (isAnyAiBusy) return@OutlinedButton
+                                focusManager.clearFocus()
+                                if (!hasAiQuota()) {
+                                    onRequirePro(outOfCreditsMsg)
+                                    return@OutlinedButton
+                                }
+                                val theme = userPrompt.ifBlank { "legendary street aerosol wildstyle" }
+                                aiErrorStatus = null
+                                characterStatus = null
+                                if (onSuggestTags != null) {
                                     isGeneratingTags = true
-                                    val theme = userPrompt.ifBlank { "legendary street aerosol wildstyle" }
-                                    val result = GeminiGraffitiService.suggestGraffitiTags(theme)
-                                    isGeneratingTags = false
-                                    result.onSuccess { tags ->
+                                    onSuggestTags(theme) { tags ->
+                                        isGeneratingTags = false
                                         suggestedTags = tags
+                                        if (tags.isEmpty()) {
+                                            aiErrorStatus = AI_UNAVAILABLE_MESSAGE
+                                        }
+                                    }
+                                } else {
+                                    scope.launch {
+                                        isGeneratingTags = true
+                                        try {
+                                            val result = GeminiGraffitiService.suggestGraffitiTags(theme)
+                                            result.onSuccess { tags ->
+                                                suggestedTags = tags
+                                                if (tags.isEmpty()) {
+                                                    aiErrorStatus = AI_UNAVAILABLE_MESSAGE
+                                                }
+                                            }.onFailure {
+                                                aiErrorStatus = AI_UNAVAILABLE_MESSAGE
+                                            }
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Exception) {
+                                            aiErrorStatus = AI_UNAVAILABLE_MESSAGE
+                                        } finally {
+                                            isGeneratingTags = false
+                                        }
                                     }
                                 }
                             },
-                            enabled = !isGeneratingTags,
+                            enabled = !isAnyAiBusy,
                             shape = RoundedCornerShape(8.dp),
                             border = ButtonDefaults.outlinedButtonBorder.copy(
                                 brush = ComposeBrush.horizontalGradient(
@@ -347,6 +557,158 @@ fun GeminiGraffitiAiCard(
                                 )
                             }
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Custom AI Character Sticker Generator row ("🧴 On Spray Can" + "🎭 CREATE CHARACTER STICKER")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        FilterChip(
+                            selected = onSprayCan,
+                            onClick = { onSprayCan = !onSprayCan },
+                            label = {
+                                Text(
+                                    text = "🧴 On Spray Can",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Color(0xFFFFDC00).copy(alpha = 0.22f),
+                                selectedLabelColor = Color(0xFFFFDC00),
+                                containerColor = Color(0xFF1B1E2E),
+                                labelColor = Color(0xFFCCD2E3)
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = onSprayCan,
+                                borderColor = Color(0xFF2A2E44),
+                                selectedBorderColor = Color(0xFFFFDC00)
+                            ),
+                            modifier = Modifier.testTag("toggle_gemini_on_spray_can")
+                        )
+
+                        Button(
+                            onClick = {
+                                if (isAnyAiBusy) return@Button
+                                focusManager.clearFocus()
+                                if (!hasAiQuota()) {
+                                    onRequirePro(outOfCreditsMsg)
+                                    return@Button
+                                }
+                                val charPrompt = userPrompt.ifBlank { "Cartoon graffiti rifle bullet character with legs wearing a red bandana" }
+                                aiErrorStatus = null
+                                characterStatus = null
+                                if (onGenerateCustomCharacter != null) {
+                                    onGenerateCustomCharacter(charPrompt, onSprayCan) { ok, msg ->
+                                        characterStatus = if (ok) msg else AI_UNAVAILABLE_MESSAGE
+                                    }
+                                } else {
+                                    scope.launch {
+                                        isLocalGeneratingCharacter = true
+                                        try {
+                                            val res = NanoBananaService.generateCharacterSticker(charPrompt, onSprayCan)
+                                            res.onSuccess {
+                                                characterStatus = "Character sticker generated!"
+                                            }.onFailure {
+                                                characterStatus = AI_UNAVAILABLE_MESSAGE
+                                            }
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Exception) {
+                                            characterStatus = AI_UNAVAILABLE_MESSAGE
+                                        } finally {
+                                            isLocalGeneratingCharacter = false
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !isAnyAiBusy,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFFF50B4),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .testTag("btn_gemini_create_character")
+                        ) {
+                            if (effectiveGeneratingCharacter) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("CREATING...", fontSize = 9.5.sp, fontWeight = FontWeight.Black)
+                            } else {
+                                Text(
+                                    text = "🎭 CREATE CHARACTER STICKER",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    if (!aiErrorStatus.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = aiErrorStatus.orEmpty(),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFFF6B8A),
+                            modifier = Modifier.testTag("gemini_ai_error_banner")
+                        )
+                    }
+
+                    if (!characterStatus.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val isError = characterStatus == AI_UNAVAILABLE_MESSAGE
+                        Text(
+                            text = characterStatus.orEmpty(),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isError) Color(0xFFFF6B8A) else Color(0xFF00DCFF)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            onReportAi(
+                                AiReportSurface.CUSTOM_CHARACTER_STICKER,
+                                userPrompt,
+                                NanoBananaService.MODEL_NAME
+                            )
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF6B8A)),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(32.dp)
+                            .testTag("btn_report_character_sticker")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Flag,
+                            contentDescription = "Report Character / AI",
+                            tint = Color(0xFFFF6B8A),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Report Character / AI",
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
 
                     // Suggested Tags Row

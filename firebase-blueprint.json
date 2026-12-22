@@ -4,26 +4,143 @@
   "entities": {
     "Creation": {
       "collection": "users/{userId}/creations",
-      "description": "Graffiti artwork created and saved by the user in their Blackbook",
+      "description": "Graffiti artwork created and saved by the user in their Blackbook (reconciled with GraffitiRepository.syncSingleToCloud)",
       "fields": {
         "id": { "type": "string" },
         "userId": { "type": "string" },
+        "title": { "type": "string" },
         "text": { "type": "string" },
         "fontStyle": { "type": "string" },
-        "fillHue": { "type": "number" },
-        "fillSaturation": { "type": "number" },
-        "fillLightness": { "type": "number" },
-        "outlineColor": { "type": "number" },
-        "outlineWidth": { "type": "number" },
-        "wallType": { "type": "string" },
+        "fillColorIndex": { "type": "integer" },
+        "isGradient": { "type": "boolean" },
+        "gradientColorIndex": { "type": "integer" },
+        "outlineColorIndex": { "type": "integer" },
+        "wallIndex": { "type": "integer" },
         "lean": { "type": "boolean" },
         "splats": { "type": "boolean" },
         "drips": { "type": "boolean" },
         "highlights": { "type": "boolean" },
-        "createdAt": { "type": "timestamp" },
-        "updatedAt": { "type": "timestamp" }
+        "outlineThickness": { "type": "number" },
+        "shadowDepth": { "type": "number" },
+        "splatSeed": { "type": "integer" },
+        "splatDensity": { "type": "integer" },
+        "createdAt": { "type": "integer" }
       },
-      "required": ["userId", "text", "fontStyle", "createdAt"]
+      "required": [
+        "id",
+        "userId",
+        "title",
+        "text",
+        "fontStyle",
+        "fillColorIndex",
+        "isGradient",
+        "gradientColorIndex",
+        "outlineColorIndex",
+        "wallIndex",
+        "lean",
+        "splats",
+        "drips",
+        "highlights",
+        "outlineThickness",
+        "shadowDepth",
+        "splatSeed",
+        "splatDensity",
+        "createdAt"
+      ]
+    },
+    "WalletState": {
+      "collection": "users/{userId}/wallet",
+      "description": "Server-authoritative entitlement and spray-can/token balance written only by Cloud Functions Admin SDK",
+      "fields": {
+        "uid": { "type": "string" },
+        "tier": { "type": "string" },
+        "freeTokens": { "type": "integer" },
+        "paidTopUpCredits": { "type": "integer" },
+        "aiCredits": { "type": "integer" },
+        "isAdFree": { "type": "boolean" },
+        "hasActivePaidAccess": { "type": "boolean" },
+        "rewardedDay": { "type": "string" },
+        "rewardedCountToday": { "type": "integer" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["uid", "tier", "freeTokens", "paidTopUpCredits", "aiCredits", "isAdFree", "hasActivePaidAccess", "updatedAt"]
+    },
+    "PurchaseRecord": {
+      "collection": "users/{userId}/purchases",
+      "description": "Server-verified Google Play purchase record deduplicated by purchaseToken SHA-256 hash",
+      "fields": {
+        "purchaseTokenHash": { "type": "string" },
+        "uid": { "type": "string" },
+        "skuId": { "type": "string" },
+        "productType": { "type": "string" },
+        "creditsGranted": { "type": "integer" },
+        "orderId": { "type": "string" },
+        "purchaseState": { "type": "string" },
+        "verifiedAt": { "type": "integer" }
+      },
+      "required": ["purchaseTokenHash", "uid", "skuId", "productType", "creditsGranted", "purchaseState", "verifiedAt"]
+    },
+    "TokenEvent": {
+      "collection": "users/{userId}/token_events",
+      "description": "Immutable append-only audit log for free tokens, purchased spray cans, subscription grants, and token consumption",
+      "fields": {
+        "eventId": { "type": "string" },
+        "uid": { "type": "string" },
+        "eventType": { "type": "string" },
+        "tokenKind": { "type": "string" },
+        "delta": { "type": "integer" },
+        "source": { "type": "string" },
+        "adUnitId": { "type": "string" },
+        "publisherId": { "type": "string" },
+        "appVersionCode": { "type": "integer" },
+        "platform": { "type": "string" },
+        "createdAt": { "type": "integer" }
+      },
+      "required": [
+        "eventId",
+        "uid",
+        "eventType",
+        "tokenKind",
+        "delta",
+        "source",
+        "adUnitId",
+        "publisherId",
+        "appVersionCode",
+        "platform",
+        "createdAt"
+      ]
+    },
+    "AiMisconductReport": {
+      "collection": "ai_misconduct_reports",
+      "description": "User-submitted reports of offensive, inappropriate, or unsafe AI-generated content or prompts",
+      "fields": {
+        "reportId": { "type": "string" },
+        "surface": { "type": "string" },
+        "category": { "type": "string" },
+        "details": { "type": "string" },
+        "promptExcerpt": { "type": "string" },
+        "modelName": { "type": "string" },
+        "userId": { "type": "string" },
+        "appVersionCode": { "type": "integer" },
+        "appVersionName": { "type": "string" },
+        "platform": { "type": "string" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "integer" }
+      },
+      "required": [
+        "reportId",
+        "surface",
+        "category",
+        "details",
+        "promptExcerpt",
+        "modelName",
+        "userId",
+        "appVersionCode",
+        "appVersionName",
+        "platform",
+        "status",
+        "createdAt"
+      ]
     }
   }
 }

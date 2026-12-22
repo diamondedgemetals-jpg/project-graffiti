@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -56,10 +58,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -67,7 +71,8 @@ fun EditQuickButtonsDialog(
     initialTags: List<String>,
     onDismiss: () -> Unit,
     onSaveTags: (List<String>) -> Unit,
-    onResetDefaults: () -> Unit
+    onResetDefaults: () -> Unit,
+    enforceSecureFlag: Boolean = true
 ) {
     val tagsList = remember { mutableStateListOf<String>().apply { addAll(initialTags) } }
     var newTagInput by remember { mutableStateOf("") }
@@ -80,23 +85,28 @@ fun EditQuickButtonsDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            securePolicy = if (enforceSecureFlag) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff
+        )
     ) {
         Card(
             colors = CardDefaults.cardColors(containerColor = Color(0xFF141724)),
             shape = RoundedCornerShape(20.dp),
             modifier = Modifier
+                .safeDrawingPadding()
                 .fillMaxWidth(0.94f)
-                .fillMaxHeight(0.85f)
+                .fillMaxHeight(0.92f)
                 .border(2.dp, Color(0xFF00DCFF), RoundedCornerShape(20.dp))
                 .testTag("dialog_edit_quick_buttons")
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp)
+                    .fillMaxSize()
+                    .padding(16.dp)
             ) {
-                // Header
+                // Header (Pinned Top)
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -149,173 +159,185 @@ fun EditQuickButtonsDialog(
                     }
                 }
 
-                Text(
-                    text = "Edit or replace the quick-set buttons with your own crew names, street tags, or favorite words.",
-                    fontSize = 11.5.sp,
-                    color = Color(0xFFB0B7CD),
-                    modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
-                )
+                Spacer(modifier = Modifier.height(8.dp))
 
-                // Input to add a new custom tag
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
+                // Scrollable Body (keeps inputs, suggestions, and active list reachable under IME & landscape)
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
                 ) {
-                    OutlinedTextField(
-                        value = newTagInput,
-                        onValueChange = { newTagInput = it.uppercase() },
-                        placeholder = { Text("NEW WORD / CREW", fontSize = 12.sp, color = Color(0xFF6E7488)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                val trimmed = newTagInput.trim().uppercase()
-                                if (trimmed.isNotEmpty() && !tagsList.contains(trimmed)) {
-                                    tagsList.add(trimmed)
-                                    newTagInput = ""
+                    item(key = "description") {
+                        Text(
+                            text = "Edit or replace the quick-set buttons with your own crew names, street tags, or favorite words.",
+                            fontSize = 11.5.sp,
+                            color = Color(0xFFB0B7CD),
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                    }
+
+                    // Input to add a new custom tag
+                    item(key = "add_tag_row") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = newTagInput,
+                                onValueChange = { newTagInput = it.uppercase() },
+                                placeholder = { Text("NEW WORD / CREW", fontSize = 12.sp, color = Color(0xFF6E7488)) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        val trimmed = newTagInput.trim().uppercase()
+                                        if (trimmed.isNotEmpty() && !tagsList.contains(trimmed)) {
+                                            tagsList.add(trimmed)
+                                            newTagInput = ""
+                                        }
+                                    }
+                                ),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedBorderColor = Color(0xFF00DCFF),
+                                    unfocusedBorderColor = Color(0xFF33374C)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 56.dp)
+                                    .testTag("input_new_custom_tag")
+                            )
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            Button(
+                                onClick = {
+                                    val trimmed = newTagInput.trim().uppercase()
+                                    if (trimmed.isNotEmpty() && !tagsList.contains(trimmed)) {
+                                        tagsList.add(trimmed)
+                                        newTagInput = ""
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF00DCFF),
+                                    contentColor = Color.Black
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_add_custom_tag")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "Add Tag",
+                                    tint = Color.Black
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("ADD", fontWeight = FontWeight.Black, fontSize = 11.sp)
+                            }
+                        }
+                    }
+
+                    // Quick street suggestions
+                    item(key = "quick_suggestions") {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = "QUICK SUGGESTIONS:",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF7E8498),
+                                modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
+                            )
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                streetSuggestions.forEach { suggestion ->
+                                    if (!tagsList.contains(suggestion)) {
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = { tagsList.add(suggestion) },
+                                            label = { Text("+ $suggestion", fontSize = 9.5.sp, fontWeight = FontWeight.Bold) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                containerColor = Color(0xFF1E2232),
+                                                labelColor = Color(0xFFFFDC00)
+                                            ),
+                                            border = FilterChipDefaults.filterChipBorder(
+                                                enabled = true,
+                                                selected = false,
+                                                borderColor = Color(0xFF33394E)
+                                            )
+                                        )
+                                    }
                                 }
                             }
-                        ),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color(0xFF00DCFF),
-                            unfocusedBorderColor = Color(0xFF33374C)
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("input_new_custom_tag")
-                    )
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    Button(
-                        onClick = {
-                            val trimmed = newTagInput.trim().uppercase()
-                            if (trimmed.isNotEmpty() && !tagsList.contains(trimmed)) {
-                                tagsList.add(trimmed)
-                                newTagInput = ""
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF00DCFF),
-                            contentColor = Color.Black
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("btn_add_custom_tag")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Add Tag",
-                            tint = Color.Black
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("ADD", fontWeight = FontWeight.Black, fontSize = 11.sp)
-                    }
-                }
-
-                // Quick street suggestions
-                Text(
-                    text = "QUICK SUGGESTIONS:",
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF7E8498),
-                    modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
-                )
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    streetSuggestions.forEach { suggestion ->
-                        if (!tagsList.contains(suggestion)) {
-                            FilterChip(
-                                selected = false,
-                                onClick = { tagsList.add(suggestion) },
-                                label = { Text("+ $suggestion", fontSize = 9.5.sp, fontWeight = FontWeight.Bold) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = Color(0xFF1E2232),
-                                    labelColor = Color(0xFFFFDC00)
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = false,
-                                    borderColor = Color(0xFF33394E)
-                                )
-                            )
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "ACTIVE BUTTONS (${tagsList.size}):",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Black,
-                        color = Color(0xFFFF50B4),
-                        letterSpacing = 0.5.sp
-                    )
-
-                    if (tagsList.isNotEmpty()) {
-                        androidx.compose.material3.TextButton(
-                            onClick = { tagsList.clear() },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            modifier = Modifier.height(26.dp)
+                    item(key = "active_buttons_header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = null,
-                                tint = Color(0xFFFF5050),
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = "CLEAR ALL WORDS",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFFF5050)
+                                text = "ACTIVE BUTTONS (${tagsList.size}):",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFFFF50B4),
+                                letterSpacing = 0.5.sp
                             )
+
+                            if (tagsList.isNotEmpty()) {
+                                androidx.compose.material3.TextButton(
+                                    onClick = { tagsList.clear() },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(26.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFF5050),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = "CLEAR ALL WORDS",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFFF5050)
+                                    )
+                                }
+                            }
                         }
                     }
-                }
 
-                // List of current tags
-                if (tagsList.isEmpty()) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(16.dp)
-                    ) {
-                        Text(
-                            text = "All default words removed! 🗑️\n\nType your custom words above and tap 'ADD', or tap suggestions to save your own quick access buttons.",
-                            color = Color(0xFF8E95AA),
-                            fontSize = 12.sp,
-                            textAlign = TextAlign.Center,
-                            lineHeight = 18.sp
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        contentPadding = PaddingValues(vertical = 4.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    ) {
+                    // List of current tags
+                    if (tagsList.isEmpty()) {
+                        item(key = "empty_state") {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp)
+                            ) {
+                                Text(
+                                    text = "All default words removed! 🗑️\n\nType your custom words above and tap 'ADD', or tap suggestions to save your own quick access buttons.",
+                                    color = Color(0xFF8E95AA),
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 18.sp
+                                )
+                            }
+                        }
+                    } else {
                         itemsIndexed(tagsList) { index, tag ->
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = Color(0xFF1E2234)),
@@ -344,7 +366,7 @@ fun EditQuickButtonsDialog(
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(44.dp)
+                                                .heightIn(min = 56.dp)
                                         )
                                         IconButton(
                                             onClick = {
@@ -358,7 +380,10 @@ fun EditQuickButtonsDialog(
                                             Text("OK", color = Color(0xFF00DCFF), fontWeight = FontWeight.Bold)
                                         }
                                     } else {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
                                             Box(
                                                 contentAlignment = Alignment.Center,
                                                 modifier = Modifier
@@ -379,9 +404,13 @@ fun EditQuickButtonsDialog(
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.Black,
                                                 color = Color.White,
-                                                letterSpacing = 0.5.sp
+                                                letterSpacing = 0.5.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
+
+                                        Spacer(modifier = Modifier.width(8.dp))
 
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             IconButton(
@@ -422,7 +451,7 @@ fun EditQuickButtonsDialog(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Bottom Action buttons
+                // Bottom Action buttons (Pinned Bottom)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()

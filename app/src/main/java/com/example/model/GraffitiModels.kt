@@ -66,6 +66,8 @@ enum class GraffitiFontStyle(
     );
 
     companion object {
+        val WILDSTYLE: GraffitiFontStyle get() = DON_GRAFFITI
+
         fun fromNameOrDefault(name: String): GraffitiFontStyle {
             return when (name.uppercase()) {
                 "SISTER_SPRAY", "BUBBLE" -> SISTER_SPRAY
@@ -93,7 +95,24 @@ enum class WallType(val displayName: String) {
     TRANSPARENT("Transparent Sticker"),
     ROOFTOP_SKYLINE("NYC Rooftop Skyline"),
     HIGHWAY_OVERPASS("Highway Overpass Concrete"),
-    FREIGHT_YARD("Train Yard Tracks")
+    FREIGHT_YARD("Train Yard Tracks"),
+    BBOY_NYC_STREET("NYC B-Boy Street Corner"),
+    LA_ALLEY_PALMS("L.A. Downtown Alley"),
+    BROOKLYN_ROOFTOP("Brooklyn Rooftop Skyline"),
+    SUBWAY_STATION_MTA("NYC Subway Platform"),
+    VENICE_BEACH_WALL("Venice Beach L.A. Boardwalk"),
+    COMPTON_STREET("South Central L.A. Corner"),
+    CYBERPUNK_WAREHOUSE("Cyberpunk 3D Warehouse"),
+    BIOMECH_FLORA("Bioluminescent Biomech Flora"),
+    ANAMORPHIC_PORTAL("Anamorphic 3D Cosmic Portal"),
+    LIQUID_CHROME_LAVA("Liquid Chrome & Lava Wall"),
+    GLITCH_VHS_WALL("Glitch-Art VHS Distortion"),
+    STAINED_GLASS_WALL("Stained-Glass Street Cathedral"),
+    HELLO_SLAP_STICKER("Hello My Name Is Slap");
+
+    companion object {
+        val BRICK_DARK: WallType get() = DARK_SLATE
+    }
 }
 
 enum class MascotCharacter(
@@ -209,7 +228,17 @@ data class GraffitiConfig(
     val mascot: MascotCharacter = MascotCharacter.ALLEY_RAT,
     val mascotPosition: MascotPosition = MascotPosition.RIGHT,
     val masterStyleId: String = "purple_chrome",
-    val isVerticalLayout: Boolean = false
+    val isVerticalLayout: Boolean = false,
+    // Interactive canvas customization: draggable positions & touch-drawn strokes
+    val letterNormX: Float = 0.5f,
+    val letterNormY: Float = 0.5f,
+    val mascotNormX: Float? = null,
+    val mascotNormY: Float? = null,
+    val customItems: List<DraggableCanvasItem> = emptyList(),
+    val freehandStrokes: List<FreehandStroke> = emptyList(),
+    val redoFreehandStrokes: List<FreehandStroke> = emptyList(),
+    val letterScale: Float = 1f,
+    val mascotScale: Float = 1f
 )
 
 object GraffitiPalettes {
@@ -252,7 +281,21 @@ object GraffitiPalettes {
         WallOption("White Subway Wall", Color(0xFFF0F0F0), WallType.CLEAN_WHITE, isPro = false),// User's RGB(240, 240, 240)
         WallOption("Dark Alley Concrete", Color(0xFF141418), WallType.DARK_ALLEY, isPro = false),
         WallOption("Transparent Sticker", Color.Transparent, WallType.TRANSPARENT, isPro = false),
-        // VIP Street Backdrops (Subscription / Lifetime Pass Locked)
+        // B-Boy & Street New York / L.A. Photoreal Choices (Free & VIP)
+        WallOption("NYC B-Boy Street Corner", Color(0xFF28231E), WallType.BBOY_NYC_STREET, isPro = false),
+        WallOption("L.A. Downtown Alley", Color(0xFF2E2628), WallType.LA_ALLEY_PALMS, isPro = false),
+        // High-Impact Production Concept Walls
+        WallOption("Cyberpunk 3D Warehouse", Color(0xFF121024), WallType.CYBERPUNK_WAREHOUSE, isPro = false),
+        WallOption("Bioluminescent Biomech", Color(0xFF0E241C), WallType.BIOMECH_FLORA, isPro = false),
+        WallOption("Anamorphic 3D Portal", Color(0xFF16132E), WallType.ANAMORPHIC_PORTAL, isPro = true),
+        WallOption("Liquid Chrome & Lava", Color(0xFF261210), WallType.LIQUID_CHROME_LAVA, isPro = true),
+        WallOption("Glitch-Art VHS Wall", Color(0xFF141828), WallType.GLITCH_VHS_WALL, isPro = true),
+        WallOption("Stained-Glass Cathedral", Color(0xFF1E1630), WallType.STAINED_GLASS_WALL, isPro = true),
+        WallOption("Brooklyn Rooftop Skyline", Color(0xFF2B2034), WallType.BROOKLYN_ROOFTOP, isPro = true),
+        WallOption("NYC Subway Platform", Color(0xFF2A2D35), WallType.SUBWAY_STATION_MTA, isPro = true),
+        WallOption("Venice Beach L.A. Boardwalk", Color(0xFF1E2838), WallType.VENICE_BEACH_WALL, isPro = true),
+        WallOption("South Central L.A. Corner", Color(0xFF2A2420), WallType.COMPTON_STREET, isPro = true),
+        // VIP Street Backdrops
         WallOption("NYC Subway Train", Color(0xFF8E9BAE), WallType.SUBWAY_CAR, isPro = true),
         WallOption("Storefront Shutter", Color(0xFF2E3547), WallType.ROLLUP_SHUTTER, isPro = true),
         WallOption("Underground Tunnel", Color(0xFF1E212A), WallType.FREIGHT_TUNNEL, isPro = true),
@@ -264,25 +307,49 @@ object GraffitiPalettes {
         WallOption("Train Yard Tracks", Color(0xFF2E2620), WallType.FREIGHT_YARD, isPro = true)
     )
 
-    // Signature Master Styles (Classic + 5 New Downtown City Street Styles)
+    val HELLO_SLAP_WALL = WallOption("Hello My Name Is Slap", Color(0xFFF7F7F7), WallType.HELLO_SLAP_STICKER, isPro = false)
+
+    val FREEHAND_WALLS: List<WallOption> = listOf(
+        WALLS[0], WALLS[1], WALLS[2], WALLS[3], WALLS[4], WALLS[5], HELLO_SLAP_WALL
+    ) + WALLS.drop(6)
+
+    // 10 Insane Wildstyle Gangster Street Art Styles (5 Free, 5 Locked)
     val SIGNATURE_MASTER_STYLES = listOf(
-        // ---- 5 New Downtown City Street Styles ----
+        // 1. FREE (Unlocked)
         SignatureMasterStyle(
-            id = "times_square_neon",
-            name = "Times Square Neon Blast",
-            subtitle = "Midnight Broadway Burner",
-            description = "Electric cyan & hot magenta neon letters, cyberpunk downtown night backdrop, vivid aerosol glow halo",
+            id = "nyc_bboy_burner",
+            name = "NYC B-Boy Subway Burner",
+            subtitle = "MTA Subway Wholecar Breakdance",
+            description = "1980s NYC subway car wholecar with breaker in Kangol hat & Puma kicks, boombox on linoleum, razor interlocking arrows, chrome and hot pink aerosol spray fades",
             fontStyle = GraffitiFontStyle.DON_GRAFFITI,
             fillColorIndex = 1, // Electric Cyan
             isGradient = true,
             gradientColorIndex = 0, // Neon Pink
-            outlineColorIndex = 3, // Neon Yellow
-            wallType = WallType.CYBER_NIGHT,
-            mascot = MascotCharacter.SPRAY_CAN,
-            isPro = false, // 🔓 FREE FOR DOWNTOWN EXPLORATION
+            outlineColorIndex = 0, // White
+            wallType = WallType.BBOY_NYC_STREET,
+            mascot = MascotCharacter.ALLEY_RAT,
+            isPro = false,
             accentColor = Color(0xFF00DCFF),
-            specialEffect = "TIMES_SQUARE_NEON"
+            specialEffect = "NYC_BBOY_BURNER"
         ),
+        // 2. FREE (Unlocked)
+        SignatureMasterStyle(
+            id = "la_lowrider_chicano",
+            name = "L.A. West Coast Lowrider",
+            subtitle = "Chicano Gangster Handstyle & Hydraulics",
+            description = "East Los Angeles concrete alley, customized lowrider impala with wire wheels, California palm trees sunset silhouette, sharp chicano calligraphy lettering & pure gold bevels",
+            fontStyle = GraffitiFontStyle.URBAN_JUNGLE,
+            fillColorIndex = 4, // Flame Orange
+            isGradient = true,
+            gradientColorIndex = 8, // Pure Gold
+            outlineColorIndex = 1, // Black
+            wallType = WallType.LA_ALLEY_PALMS,
+            mascot = MascotCharacter.STREET_BULLDOG,
+            isPro = false,
+            accentColor = Color(0xFFFFDC00),
+            specialEffect = "LA_LOWRIDER_CHICANO"
+        ),
+        // 3. FREE (Unlocked)
         SignatureMasterStyle(
             id = "brooklyn_bubble",
             name = "Brooklyn King Throwie",
@@ -296,43 +363,80 @@ object GraffitiPalettes {
             wallType = WallType.RED_BRICK,
             mascot = MascotCharacter.ALLEY_RAT,
             isPro = false,
-            accentColor = Color(0xFFFFDC00),
+            accentColor = Color(0xFF8CFF50),
             specialEffect = "BROOKLYN_BUBBLE"
         ),
+        // 4. FREE (Unlocked)
         SignatureMasterStyle(
-            id = "soho_stencil",
-            name = "SoHo Stencil Revolution",
-            subtitle = "Downtown Gallery Rebel",
-            description = "High-contrast pure white & fire red sharp stencil cuts, dynamic spray splatter clouds on storefront shutter",
+            id = "times_square_neon",
+            name = "Times Square Neon Blast",
+            subtitle = "Midnight Broadway Burner",
+            description = "Electric cyan & hot magenta neon letters, cyberpunk downtown night backdrop, vivid aerosol glow halo",
             fontStyle = GraffitiFontStyle.DON_GRAFFITI,
-            fillColorIndex = 9, // Pure White
+            fillColorIndex = 1, // Electric Cyan
             isGradient = true,
-            gradientColorIndex = 6, // Fire Red
+            gradientColorIndex = 0, // Neon Pink
+            outlineColorIndex = 3, // Neon Yellow
+            wallType = WallType.CYBER_NIGHT,
+            mascot = MascotCharacter.SPRAY_CAN,
+            isPro = false,
+            accentColor = Color(0xFFFF50B4),
+            specialEffect = "TIMES_SQUARE_NEON"
+        ),
+        // 5. FREE (Unlocked)
+        SignatureMasterStyle(
+            id = "queensbridge_asphalt",
+            name = "Queensbridge Asphalt Gangster",
+            subtitle = "Raw Urban Asphalt & Barbed Wire",
+            description = "Hardcore gritty gangster wildstyle on cracked housing project concrete wall, razor barbed wire accents, oxidized rust orange and metallic gunmetal bevels",
+            fontStyle = GraffitiFontStyle.MOST_WASTED,
+            fillColorIndex = 12, // Burnt Rust
+            isGradient = true,
+            gradientColorIndex = 8, // Pure Gold
             outlineColorIndex = 1, // Black
-            wallType = WallType.ROLLUP_SHUTTER,
+            wallType = WallType.DARK_ALLEY,
             mascot = MascotCharacter.MECH_BOT,
-            isPro = true, // 👑 VIP
-            accentColor = Color(0xFFFF2D55),
-            specialEffect = "SOHO_STENCIL"
-        ),
-        SignatureMasterStyle(
-            id = "harlem_sunset",
-            name = "Harlem Rooftop Sunset",
-            subtitle = "Golden Hour 3D Wildstyle",
-            description = "Blazing flame orange fading into royal grape violet, gleaming pure gold 3D extrusions with NYC rooftop skyline",
-            fontStyle = GraffitiFontStyle.URBAN_JUNGLE,
-            fillColorIndex = 4, // Flame Orange
-            isGradient = true,
-            gradientColorIndex = 5, // Grape Violet
-            outlineColorIndex = 8, // Pure Gold
-            wallType = WallType.ROOFTOP_SKYLINE,
-            mascot = MascotCharacter.ASTRO_CADET,
-            isPro = true, // 👑 VIP
+            isPro = false,
             accentColor = Color(0xFFFF8C28),
-            specialEffect = "HARLEM_SUNSET"
+            specialEffect = "QUEENSBRIDGE_ASPHALT"
         ),
+        // 6. LOCKED (VIP) 🔒
         SignatureMasterStyle(
-            id = "subway_chrome",
+            id = "bronx_sedgwick_jam",
+            name = "Bronx 1520 B-Boy Park Jam",
+            subtitle = "Birth of Hip-Hop Park Jam",
+            description = "Old school Bronx block party park jam, b-boys popping & locking, giant ghetto blaster boombox, golden wildstyle interlocking letters",
+            fontStyle = GraffitiFontStyle.DON_GRAFFITI,
+            fillColorIndex = 8, // Pure Gold
+            isGradient = true,
+            gradientColorIndex = 4, // Flame Orange
+            outlineColorIndex = 0, // White
+            wallType = WallType.BBOY_NYC_STREET,
+            mascot = MascotCharacter.SPRAY_CAN,
+            isPro = true, // 👑 VIP LOCKED
+            accentColor = Color(0xFFFFD166),
+            specialEffect = "BRONX_SEDGWICK_JAM"
+        ),
+        // 7. LOCKED (VIP) 🔒
+        SignatureMasterStyle(
+            id = "venice_boardwalk_vibe",
+            name = "Venice Beach L.A. Boardwalk",
+            subtitle = "Sunset Ocean Aerosol Pit",
+            description = "Insane colorful wildstyle on Venice Beach graffiti pavilion walls, California ocean sunset, palm tree silhouettes, turquoise & orange fades",
+            fontStyle = GraffitiFontStyle.DON_GRAFFITI,
+            fillColorIndex = 1, // Electric Cyan
+            isGradient = true,
+            gradientColorIndex = 4, // Flame Orange
+            outlineColorIndex = 0, // White
+            wallType = WallType.VENICE_BEACH_WALL,
+            mascot = MascotCharacter.SPRAY_CAN,
+            isPro = true, // 👑 VIP LOCKED
+            accentColor = Color(0xFF00DCFF),
+            specialEffect = "VENICE_BOARDWALK_VIBE"
+        ),
+        // 8. LOCKED (VIP) 🔒
+        SignatureMasterStyle(
+            id = "subway_mta_steel",
             name = "Subway Station Chrome Beast",
             subtitle = "Mirrored Steel Wholecar",
             description = "Reflective chrome silver with electric violet 3D bevels, gleaming star glints and authentic NYC subway train car",
@@ -341,92 +445,45 @@ object GraffitiPalettes {
             isGradient = true,
             gradientColorIndex = 5, // Grape Violet
             outlineColorIndex = 0, // White
-            wallType = WallType.SUBWAY_CAR,
+            wallType = WallType.SUBWAY_STATION_MTA,
             mascot = MascotCharacter.STREET_BULLDOG,
-            isPro = true, // 👑 VIP
+            isPro = true, // 👑 VIP LOCKED
             accentColor = Color(0xFFCFD8DC),
             specialEffect = "SUBWAY_CHROME"
         ),
-        // ---- Original Master Styles ----
+        // 9. LOCKED (VIP) 🔒
         SignatureMasterStyle(
-            id = "purple_chrome",
-            name = "Purple Chrome",
-            subtitle = "Alley Rat Wildstyle",
-            description = "Metallic silver chrome fill, electric violet 3D bevels, lime drop accents & alley rat companion",
-            fontStyle = GraffitiFontStyle.DON_GRAFFITI,
-            fillColorIndex = 10, // Chrome Silver
+            id = "harlem_rooftop_sunset",
+            name = "Harlem Rooftop Golden Sunset",
+            subtitle = "Skyline Water Tower 3D Wildstyle",
+            description = "Blazing flame orange fading into royal grape violet, gleaming pure gold 3D extrusions with NYC rooftop skyline",
+            fontStyle = GraffitiFontStyle.URBAN_JUNGLE,
+            fillColorIndex = 4, // Flame Orange
             isGradient = true,
             gradientColorIndex = 5, // Grape Violet
-            outlineColorIndex = 6, // Toxic Lime
-            wallType = WallType.RED_BRICK,
-            mascot = MascotCharacter.ALLEY_RAT,
-            isPro = false,
-            accentColor = Color(0xFFB464FF),
-            specialEffect = "PURPLE_CHROME"
-        ),
-        SignatureMasterStyle(
-            id = "bubble_pop",
-            name = "Bubble Pop",
-            subtitle = "Aerosol Spray Can",
-            description = "Hot pink to yellow bubble fade, splatter dots, electric cyan mist aura & mischievous spray can",
-            fontStyle = GraffitiFontStyle.SISTER_SPRAY,
-            fillColorIndex = 0, // Neon Pink
-            isGradient = true,
-            gradientColorIndex = 2, // Acid Yellow
-            outlineColorIndex = 4, // Electric Cyan
-            wallType = WallType.CLEAN_WHITE,
-            mascot = MascotCharacter.SPRAY_CAN,
-            isPro = true, // 👑 VIP LOCKED
-            accentColor = Color(0xFFFF50B4),
-            specialEffect = "BUBBLE_POP"
-        ),
-        SignatureMasterStyle(
-            id = "rust_freight",
-            name = "Rust Freight",
-            subtitle = "Mech Bot Burner",
-            description = "Weathered industrial burnt orange, oxidized slate blue bevels & steampunk cyborg mech bot",
-            fontStyle = GraffitiFontStyle.DON_GRAFFITI,
-            fillColorIndex = 4, // Flame Orange / Rust
-            isGradient = true,
-            gradientColorIndex = 8, // Pure Gold / Rust
-            outlineColorIndex = 7, // Steel Slate
-            wallType = WallType.FREIGHT_YARD,
-            mascot = MascotCharacter.MECH_BOT,
-            isPro = true, // 👑 VIP LOCKED
-            accentColor = Color(0xFFFF8C28),
-            specialEffect = "RUST_FREIGHT"
-        ),
-        SignatureMasterStyle(
-            id = "cosmic_galaxy",
-            name = "Cosmic Galaxy",
-            subtitle = "Space Cadet Wildstyle",
-            description = "Deep space violet stardust nebula, shining star cluster fill, neon pink edge & floating astronaut",
-            fontStyle = GraffitiFontStyle.DON_GRAFFITI,
-            fillColorIndex = 5, // Grape Violet
-            isGradient = true,
-            gradientColorIndex = 11, // Hot Magenta
-            outlineColorIndex = 0, // White neon
-            wallType = WallType.ROOFTOP_SKYLINE,
+            outlineColorIndex = 8, // Pure Gold
+            wallType = WallType.BROOKLYN_ROOFTOP,
             mascot = MascotCharacter.ASTRO_CADET,
             isPro = true, // 👑 VIP LOCKED
-            accentColor = Color(0xFFE040FB),
-            specialEffect = "COSMIC_GALAXY"
+            accentColor = Color(0xFFFF8C28),
+            specialEffect = "HARLEM_SUNSET"
         ),
+        // 10. LOCKED (VIP) 🔒
         SignatureMasterStyle(
-            id = "emerald_gold",
-            name = "Emerald Gold",
-            subtitle = "Overpass Bulldog",
-            description = "Rich emerald green, polished 3D gold bevels with lens flares & tough street bulldog mascot",
+            id = "compton_south_central",
+            name = "Compton South Central King",
+            subtitle = "Candy Apple Red Lowrider Gangster",
+            description = "South Central Compton street corner wildstyle burner, candy apple red metallic fill, lowrider cruising past, sun-baked cracked concrete wall",
             fontStyle = GraffitiFontStyle.DON_GRAFFITI,
-            fillColorIndex = 7, // Emerald Green
+            fillColorIndex = 6, // Fire Red
             isGradient = true,
-            gradientColorIndex = 3, // Toxic Lime
-            outlineColorIndex = 8, // Pure Gold
-            wallType = WallType.HIGHWAY_OVERPASS,
+            gradientColorIndex = 8, // Pure Gold
+            outlineColorIndex = 1, // Black
+            wallType = WallType.COMPTON_STREET,
             mascot = MascotCharacter.STREET_BULLDOG,
             isPro = true, // 👑 VIP LOCKED
-            accentColor = Color(0xFFFFD166),
-            specialEffect = "EMERALD_GOLD"
+            accentColor = Color(0xFFFF2D55),
+            specialEffect = "COMPTON_SOUTH_CENTRAL"
         )
     )
 
@@ -444,3 +501,5 @@ data class WallOption(
 ) {
     val argb: Int get() = color.toArgb()
 }
+
+

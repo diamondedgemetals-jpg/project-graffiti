@@ -11,6 +11,9 @@ interface GraffitiDao {
     @Query("SELECT * FROM saved_graffiti ORDER BY createdAt DESC")
     fun getAllSaved(): Flow<List<SavedGraffiti>>
 
+    @Query("SELECT * FROM saved_graffiti ORDER BY createdAt DESC LIMIT :limit")
+    suspend fun getRecentSaved(limit: Int = 10): List<SavedGraffiti>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertGraffiti(item: SavedGraffiti): Long
 

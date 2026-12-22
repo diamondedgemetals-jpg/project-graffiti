@@ -55,6 +55,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 
 /**
  * Launches the Google Play Store directly to the app's store listing.
@@ -74,12 +76,14 @@ fun launchPlayStoreRating(context: Context) {
     }
 
     try {
+        (context.applicationContext as? com.example.GraffitiApp)?.appOpenAdManager?.skipNextResume()
         context.startActivity(marketIntent)
     } catch (_: ActivityNotFoundException) {
         val webIntent = Intent(Intent.ACTION_VIEW, webUri).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         try {
+            (context.applicationContext as? com.example.GraffitiApp)?.appOpenAdManager?.skipNextResume()
             context.startActivity(webIntent)
         } catch (e: Exception) {
             android.util.Log.e("RateUsDialog", "Failed to launch store URL: ${e.message}")
@@ -92,12 +96,18 @@ fun RateUsDialog(
     onRateOnPlayStore: () -> Unit,
     onRemindLater: () -> Unit,
     onNoThanks: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    enforceSecureFlag: Boolean = true
 ) {
     val context = LocalContext.current
     var selectedStars by remember { mutableIntStateOf(5) }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            securePolicy = if (enforceSecureFlag) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff
+        )
+    ) {
         Card(
             colors = CardDefaults.cardColors(containerColor = Color(0xFF141724)),
             shape = RoundedCornerShape(24.dp),

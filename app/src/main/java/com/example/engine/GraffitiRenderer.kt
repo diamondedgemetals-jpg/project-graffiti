@@ -1,7 +1,9 @@
 package com.example.engine
 
+import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -9,17 +11,28 @@ import android.graphics.Color as AndroidColor
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Environment
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
+import com.example.model.CanvasItemType
 import com.example.model.GraffitiConfig
 import com.example.model.GraffitiFontStyle
 import com.example.model.GraffitiPalettes
@@ -33,11 +46,87 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.Random
+import java.util.UUID
 import kotlin.math.cos
 import kotlin.math.sin
 
+enum class StickerFormat(
+    val id: String,
+    val displayName: String,
+    val specLabel: String,
+    val width: Int,
+    val height: Int
+) {
+    CLEAR_VINYL(
+        id = "clear_vinyl",
+        displayName = "Clear Sticker",
+        specLabel = "100% transparent clear-vinyl print film • 1440×1080 PNG",
+        width = 1440,
+        height = 1080
+    ),
+    DIE_CUT_VINYL(
+        id = "die_cut",
+        displayName = "Die-Cut Vinyl",
+        specLabel = "White die-cut contour border • 1440×1080 PNG",
+        width = 1440,
+        height = 1080
+    ),
+    HOLOGRAPHIC_FOIL(
+        id = "holo_foil",
+        displayName = "Holo Foil",
+        specLabel = "Iridescent rainbow foil edge • 1440×1080 PNG",
+        width = 1440,
+        height = 1080
+    ),
+    HELLO_MY_NAME_IS(
+        id = "hello_badge",
+        displayName = "Hello My Name Is",
+        specLabel = "Classic red & white slap badge • 1440×1080 PNG",
+        width = 1440,
+        height = 1080
+    ),
+    CIRCLE_BADGE(
+        id = "circle_badge",
+        displayName = "Round Medallion",
+        specLabel = "Circular street badge cut • 1200×1200 PNG",
+        width = 1200,
+        height = 1200
+    ),
+    BUMPER_SLAP(
+        id = "bumper_slap",
+        displayName = "Bumper Slap",
+        specLabel = "Wide 3:1 skate & bumper slap • 1800×600 PNG",
+        width = 1800,
+        height = 600
+    ),
+    THERMAL_LABEL(
+        id = "thermal_label",
+        displayName = "Thermal Label",
+        specLabel = "Postal 228 street thermal roll • 1200×900 PNG",
+        width = 1200,
+        height = 900
+    )
+}
+
+enum class StickerSheetLayout(
+    val count: Int,
+    val cols: Int,
+    val rows: Int,
+    val label: String
+) {
+    UP_1(1, 1, 1, "1-Up"),
+    UP_2(2, 1, 2, "2-Up"),
+    UP_3(3, 1, 3, "3-Up"),
+    UP_4(4, 2, 2, "4-Up"),
+    UP_5(5, 3, 2, "5-Up"),
+    UP_6(6, 2, 3, "6-Up"),
+    UP_8(8, 2, 4, "8-Up"),
+    UP_12(12, 3, 4, "12-Up")
+}
+
 object GraffitiRenderer {
 
+    var customBackgroundBitmap: Bitmap? = null
     private val typefaceCache = mutableMapOf<Int, Typeface>()
 
     fun getTypeface(context: Context?, fontResId: Int): Typeface {
@@ -86,25 +175,28 @@ object GraffitiRenderer {
             textSkewX = if (config.lean) config.fontStyle.fontSkew else 0f
         }
 
-        // Calculate text size to fit viewport nicely
-        var textSize = minOf(vw, vh) * 0.32f
+        // Calculate text size to fit viewport nicely (preserving letterScale)
+        val safeLetterScale = config.letterScale.coerceIn(0.4f, 2.5f)
+        var textSize = minOf(vw, vh) * 0.32f * safeLetterScale
         textPaint.textSize = textSize
 
-        // Adjust text size to fit within 88% width
-        val maxWidth = vw * 0.88f
+        // Adjust text size to fit within 88% width (scaled so letterScale > 1f is not shrunk back down)
+        val maxWidth = vw * 0.88f * safeLetterScale.coerceAtLeast(1f)
         while (textPaint.measureText(cleanText) > maxWidth && textSize > 18f) {
             textSize *= 0.93f
             textPaint.textSize = textSize
         }
 
-        // Vertical and horizontal centering
+        // Vertical and horizontal positioning (supports user drag customization via letterNormX / letterNormY)
         val textWidth = textPaint.measureText(cleanText)
         val textBounds = Rect()
         textPaint.getTextBounds(cleanText, 0, cleanText.length, textBounds)
         val textHeight = textBounds.height().toFloat()
 
-        val textX = (vw - textWidth) / 2f
-        val textY = vh / 2f + textHeight / 2.2f
+        val letterCenterX = vw * config.letterNormX.coerceIn(0.05f, 0.95f)
+        val letterCenterY = vh * config.letterNormY.coerceIn(0.10f, 0.90f)
+        val textX = letterCenterX - textWidth / 2f
+        val textY = letterCenterY + textHeight / 2.2f
 
         val fillColor = GraffitiPalettes.FILLS.getOrElse(config.fillColorIndex) { GraffitiPalettes.FILLS[0] }.argb
         val gradientEndColor = GraffitiPalettes.FILLS.getOrElse(config.gradientColorIndex) { GraffitiPalettes.FILLS[0] }.argb
@@ -183,21 +275,140 @@ object GraffitiRenderer {
         // 8. Style-Specific Special Effects from Reference Image
         drawSpecialStyleEffects(canvas, textX, textY, textWidth, textHeight, textSize, cleanText, config, textPaint)
 
-        // 9. Companion Mascot Character Sticker
+        // 9. Companion Mascot Character Sticker (supports custom drag position via mascotNormX / mascotNormY and mascotScale)
         if (config.mascot != MascotCharacter.NONE) {
-            MascotRenderer.drawMascot(
-                canvas = canvas,
-                mascot = config.mascot,
-                textBounds = textBounds,
-                textX = textX,
-                textY = textY,
-                textWidth = textWidth,
-                textHeight = textHeight,
-                vw = vw,
-                vh = vh,
-                position = config.mascotPosition,
-                isVerticalLayout = config.isVerticalLayout
-            )
+            val safeMascotScale = config.mascotScale.coerceIn(0.4f, 2.5f)
+            val mx = config.mascotNormX
+            val my = config.mascotNormY
+            if (mx != null && my != null) {
+                val mascotSize = minOf(vw, vh) * 0.38f * safeMascotScale
+                MascotRenderer.drawMascotAt(
+                    canvas = canvas,
+                    mascot = config.mascot,
+                    centerX = (vw * mx).coerceIn(20f, vw - 20f),
+                    centerY = (vh * my).coerceIn(20f, vh - 20f),
+                    size = mascotSize
+                )
+            } else {
+                val baseMascotSize = minOf(vw, vh) * 0.38f
+                val half = baseMascotSize / 2f
+                val cx: Float
+                val cy: Float
+                if (config.isVerticalLayout) {
+                    cx = (textX + textWidth + half * 0.7f).coerceAtMost(vw - half * 0.9f)
+                    cy = vh * 0.52f
+                } else {
+                    when (config.mascotPosition) {
+                        MascotPosition.RIGHT -> {
+                            cx = (textX + textWidth - half * 0.2f).coerceIn(half * 1.1f, vw - half * 0.85f)
+                            cy = (textY - textHeight * 0.35f).coerceIn(half * 0.9f, vh - half * 0.9f)
+                        }
+                        MascotPosition.LEFT -> {
+                            cx = (textX - half * 0.6f).coerceIn(half * 0.85f, vw - half * 1.1f)
+                            cy = (textY - textHeight * 0.35f).coerceIn(half * 0.9f, vh - half * 0.9f)
+                        }
+                        MascotPosition.TOP -> {
+                            cx = vw * 0.5f
+                            cy = (textY - textHeight - half * 0.4f).coerceIn(half * 0.8f, vh - half)
+                        }
+                    }
+                }
+                if (kotlin.math.abs(safeMascotScale - 1f) > 0.001f) {
+                    canvas.save()
+                    canvas.scale(safeMascotScale, safeMascotScale, cx, cy)
+                    MascotRenderer.drawMascot(
+                        canvas = canvas,
+                        mascot = config.mascot,
+                        textBounds = textBounds,
+                        textX = textX,
+                        textY = textY,
+                        textWidth = textWidth,
+                        textHeight = textHeight,
+                        vw = vw,
+                        vh = vh,
+                        position = config.mascotPosition,
+                        isVerticalLayout = config.isVerticalLayout
+                    )
+                    canvas.restore()
+                } else {
+                    MascotRenderer.drawMascot(
+                        canvas = canvas,
+                        mascot = config.mascot,
+                        textBounds = textBounds,
+                        textX = textX,
+                        textY = textY,
+                        textWidth = textWidth,
+                        textHeight = textHeight,
+                        vw = vw,
+                        vh = vh,
+                        position = config.mascotPosition,
+                        isVerticalLayout = config.isVerticalLayout
+                    )
+                }
+            }
+        }
+
+        // 10. Draggable Custom Canvas Items (Stencils, Extra Tags, Mascots, AI Characters)
+        for (item in config.customItems) {
+            val ix = vw * item.normX
+            val iy = vh * item.normY
+            val baseSize = minOf(vw, vh) * 0.14f * item.scale
+            when (item.type) {
+                CanvasItemType.STENCIL -> {
+                    item.stencil?.let { st ->
+                        GraffitiBrushEngine.drawStencil(canvas, st, ix, iy, baseSize * 0.65f, item.colorArgb)
+                    }
+                }
+                CanvasItemType.MASCOT -> {
+                    item.mascot?.let { mc ->
+                        MascotRenderer.drawMascotAt(canvas, mc, ix, iy, baseSize * 1.9f)
+                    }
+                }
+                CanvasItemType.CUSTOM_TAG, CanvasItemType.LETTERING -> {
+                    val tagStr = item.tagText.ifBlank { "TAG" }.uppercase()
+                    val itemTf = getTypeface(context, item.fontStyle.fontSkew.let { item.fontStyle.fontResId })
+                    val tagOutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        typeface = itemTf
+                        isFakeBoldText = true
+                        textSkewX = -0.20f
+                        this.textSize = baseSize * 0.85f
+                        style = Paint.Style.STROKE
+                        strokeWidth = 8f
+                        strokeJoin = Paint.Join.ROUND
+                        color = AndroidColor.BLACK
+                        textAlign = Paint.Align.CENTER
+                    }
+                    val tagFillPaint = Paint(tagOutPaint).apply {
+                        style = Paint.Style.FILL
+                        color = item.colorArgb
+                    }
+                    canvas.drawText(tagStr, ix + 4f, iy + 4f, tagOutPaint)
+                    canvas.drawText(tagStr, ix, iy, tagOutPaint)
+                    canvas.drawText(tagStr, ix, iy, tagFillPaint)
+                }
+                CanvasItemType.CUSTOM_CHARACTER -> {
+                    val charBmp = item.customCharacterId?.let { CharacterBitmapStore.get(context, it) }
+                    if (charBmp != null && !charBmp.isRecycled) {
+                        val maxDim = (baseSize * 2.5f).coerceAtLeast(24f)
+                        val aspect = charBmp.width.toFloat() / charBmp.height.coerceAtLeast(1).toFloat()
+                        val drawW = if (aspect >= 1f) maxDim else maxDim * aspect
+                        val drawH = if (aspect >= 1f) maxDim / aspect else maxDim
+                        val dstRect = android.graphics.RectF(
+                            ix - drawW / 2f,
+                            iy - drawH / 2f,
+                            ix + drawW / 2f,
+                            iy + drawH / 2f
+                        )
+                        val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                        canvas.drawBitmap(charBmp, null, dstRect, bmpPaint)
+                    }
+                }
+            }
+        }
+
+        // 11. Touch-drawn Freehand Graffiti Tags
+        for (stroke in config.freehandStrokes) {
+            GraffitiBrushEngine.drawStroke(canvas, stroke)
         }
     }
 
@@ -209,8 +420,22 @@ object GraffitiRenderer {
 
     fun drawWall(canvas: Canvas, vw: Float, vh: Float, config: GraffitiConfig, isPreview: Boolean, context: Context?) {
         val wall = GraffitiPalettes.WALLS.getOrElse(config.wallIndex) { GraffitiPalettes.WALLS[0] }
+        drawWall(canvas, vw, vh, wall.type, isPreview, context)
+    }
 
-        if (wall.type == WallType.TRANSPARENT) {
+    fun drawWall(
+        canvas: Canvas,
+        vw: Float,
+        vh: Float,
+        wallType: WallType,
+        isPreview: Boolean = false,
+        context: Context? = null
+    ) {
+        val wall = GraffitiPalettes.WALLS.firstOrNull { it.type == wallType }
+            ?: if (wallType == WallType.HELLO_SLAP_STICKER) GraffitiPalettes.HELLO_SLAP_WALL else GraffitiPalettes.WALLS[0]
+
+        // Transparent wall MUST be checked before customBackgroundBitmap so CLEAR_VINYL / transparent exports stay 100% transparent
+        if (wallType == WallType.TRANSPARENT) {
             if (isPreview) {
                 // Draw checkerboard pattern for transparent background preview
                 val checkPaint1 = Paint().apply { color = AndroidColor.rgb(38, 40, 52) }
@@ -231,9 +456,23 @@ object GraffitiRenderer {
                     row++
                 }
             } else {
-                // For actual export, keep transparent
-                canvas.drawColor(AndroidColor.TRANSPARENT)
+                // For actual export, clear to pure transparent ARGB_8888
+                canvas.drawColor(AndroidColor.TRANSPARENT, PorterDuff.Mode.CLEAR)
             }
+            return
+        }
+
+        // Drawable "Hello My Name Is" slap sticker MUST also bypass customBackgroundBitmap
+        if (wallType == WallType.HELLO_SLAP_STICKER) {
+            drawHelloSlapStickerWall(canvas, vw, vh)
+            return
+        }
+
+        val customBg = customBackgroundBitmap
+        if (customBg != null && !customBg.isRecycled) {
+            val src = Rect(0, 0, customBg.width, customBg.height)
+            val dst = Rect(0, 0, vw.toInt(), vh.toInt())
+            canvas.drawBitmap(customBg, src, dst, null)
             return
         }
 
@@ -241,7 +480,43 @@ object GraffitiRenderer {
         canvas.drawColor(wall.argb)
 
         // Wall Texture details
-        when (wall.type) {
+        when (wallType) {
+            WallType.BBOY_NYC_STREET -> {
+                drawBboyNycStreet(canvas, vw, vh, context)
+            }
+            WallType.LA_ALLEY_PALMS -> {
+                drawLaAlleyPalms(canvas, vw, vh)
+            }
+            WallType.BROOKLYN_ROOFTOP -> {
+                drawBrooklynRooftop(canvas, vw, vh)
+            }
+            WallType.SUBWAY_STATION_MTA -> {
+                drawSubwayStationMta(canvas, vw, vh, context)
+            }
+            WallType.VENICE_BEACH_WALL -> {
+                drawVeniceBeachWall(canvas, vw, vh)
+            }
+            WallType.COMPTON_STREET -> {
+                drawComptonStreet(canvas, vw, vh)
+            }
+            WallType.CYBERPUNK_WAREHOUSE -> {
+                drawCyberpunkWarehouse(canvas, vw, vh)
+            }
+            WallType.BIOMECH_FLORA -> {
+                drawBiomechFlora(canvas, vw, vh)
+            }
+            WallType.ANAMORPHIC_PORTAL -> {
+                drawAnamorphicPortal(canvas, vw, vh)
+            }
+            WallType.LIQUID_CHROME_LAVA -> {
+                drawLiquidChromeLava(canvas, vw, vh)
+            }
+            WallType.GLITCH_VHS_WALL -> {
+                drawGlitchVhsWall(canvas, vw, vh)
+            }
+            WallType.STAINED_GLASS_WALL -> {
+                drawStainedGlassWall(canvas, vw, vh)
+            }
             WallType.PHOTOREAL_ALLEY -> {
                 drawPhotorealAsset(canvas, vw, vh, R.drawable.urban_graffiti_wall_1790841814827, context)
             }
@@ -283,6 +558,91 @@ object GraffitiRenderer {
                 drawVignette(canvas, vw, vh)
             }
         }
+    }
+
+    private fun drawHelloSlapStickerWall(canvas: Canvas, vw: Float, vh: Float) {
+        if (vw <= 0f || vh <= 0f) return
+        // Off-white backing surface
+        canvas.drawColor(AndroidColor.rgb(230, 232, 238))
+
+        val padX = (vw * 0.055f).coerceAtLeast(14f)
+        val padY = (vh * 0.075f).coerceAtLeast(18f)
+        val cardRect = RectF(padX, padY, (vw - padX).coerceAtLeast(padX + 40f), (vh - padY).coerceAtLeast(padY + 40f))
+        val cardW = cardRect.width()
+        val cardH = cardRect.height()
+        val cornerR = (minOf(cardW, cardH) * 0.045f).coerceIn(12f, 44f)
+
+        // Subtle drop shadow behind sticker
+        val shadowRect = RectF(cardRect.left + 4f, cardRect.top + 6f, cardRect.right + 4f, cardRect.bottom + 6f)
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.argb(42, 18, 20, 28)
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(shadowRect, cornerR, cornerR, shadowPaint)
+
+        // Crisp white vinyl card body
+        val cardBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.WHITE
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(cardRect, cornerR, cornerR, cardBgPaint)
+
+        val slapRed = AndroidColor.rgb(225, 32, 42)
+        val headerBottom = cardRect.top + cardH * 0.25f
+        val footerTop = cardRect.bottom - cardH * 0.055f
+
+        canvas.save()
+        val clipPath = Path().apply {
+            addRoundRect(cardRect, cornerR, cornerR, Path.Direction.CW)
+        }
+        canvas.clipPath(clipPath)
+
+        val bannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = slapRed
+            style = Paint.Style.FILL
+        }
+        canvas.drawRect(cardRect.left, cardRect.top, cardRect.right, headerBottom, bannerPaint)
+        canvas.drawRect(cardRect.left, footerTop, cardRect.right, cardRect.bottom, bannerPaint)
+
+        // Subtle ruled writing lines inside the lower writable zone
+        val rulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.rgb(226, 230, 238)
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+        }
+        val bodyTop = headerBottom + cardH * 0.14f
+        val bodySpan = (footerTop - bodyTop).coerceAtLeast(10f)
+        for (lineIdx in 1..2) {
+            val ly = bodyTop + bodySpan * (lineIdx / 3f)
+            canvas.drawLine(cardRect.left + cardW * 0.07f, ly, cardRect.right - cardW * 0.07f, ly, rulePaint)
+        }
+        canvas.restore()
+
+        val helloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.WHITE
+            textSize = (cardH * 0.105f).coerceIn(18f, 110f)
+            isFakeBoldText = true
+            letterSpacing = 0.08f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("HELLO", cardRect.centerX(), cardRect.top + cardH * 0.135f, helloPaint)
+
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.WHITE
+            textSize = (cardH * 0.048f).coerceIn(10f, 48f)
+            isFakeBoldText = true
+            letterSpacing = 0.18f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("MY NAME IS", cardRect.centerX(), cardRect.top + cardH * 0.212f, subPaint)
+
+        // Crisp red border outline
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = slapRed
+            style = Paint.Style.STROKE
+            strokeWidth = (minOf(vw, vh) * 0.009f).coerceIn(4f, 12f)
+        }
+        canvas.drawRoundRect(cardRect, cornerR, cornerR, borderPaint)
     }
 
     private fun drawPhotorealAsset(canvas: Canvas, vw: Float, vh: Float, resId: Int, context: Context?) {
@@ -581,16 +941,1167 @@ object GraffitiRenderer {
     }
 
     /**
+     * Draws the clean Google Play watermark strip on free exports.
+     */
+    fun drawWatermarkStrip(canvas: Canvas, width: Int, height: Int) {
+        val stripHeight = 38f
+        val bgPaint = Paint().apply {
+            color = AndroidColor.argb(220, 14, 16, 24)
+            style = Paint.Style.FILL
+        }
+        canvas.drawRect(0f, height - stripHeight, width.toFloat(), height.toFloat(), bgPaint)
+
+        val accentPaint = Paint().apply {
+            color = AndroidColor.rgb(0, 229, 255)
+            style = Paint.Style.FILL
+        }
+        canvas.drawRect(0f, height - stripHeight, width.toFloat(), height - stripHeight + 2f, accentPaint)
+
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.WHITE
+            textSize = 14f
+            isFakeBoldText = true
+            letterSpacing = 0.08f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("CREATED WITH PROJECT GRAFFITI • GOOGLE PLAY", width / 2f, height - 14f, textPaint)
+    }
+
+    /**
+     * Creates an authentic die-cut vinyl sticker with a clean white contour outline.
+     */
+    fun createDieCutStickerBitmap(
+        config: GraffitiConfig,
+        context: Context,
+        width: Int = 1440,
+        height: Int = 1080
+    ): Bitmap {
+        val baseBitmap = createBitmap(config, width = width, height = height, isTransparent = true, context = context)
+        val resultBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(resultBitmap)
+
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 24f
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+        }
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.WHITE
+            style = Paint.Style.FILL
+        }
+
+        val alphaMask = baseBitmap.extractAlpha()
+        canvas.drawBitmap(alphaMask, 0f, 0f, strokePaint)
+        canvas.drawBitmap(alphaMask, 0f, 0f, fillPaint)
+        canvas.drawBitmap(baseBitmap, 0f, 0f, null)
+        return resultBitmap
+    }
+
+    private fun drawFittedBitmap(canvas: Canvas, source: Bitmap, dst: RectF, paint: Paint? = null) {
+        if (source.isRecycled || source.width <= 0 || source.height <= 0 || dst.width() <= 0f || dst.height() <= 0f) return
+        val srcAspect = source.width.toFloat() / source.height.toFloat()
+        var drawW = dst.width()
+        var drawH = drawW / srcAspect
+        if (drawH > dst.height()) {
+            drawH = dst.height()
+            drawW = drawH * srcAspect
+        }
+        val left = dst.left + (dst.width() - drawW) / 2f
+        val top = dst.top + (dst.height() - drawH) / 2f
+        val targetRect = RectF(left, top, left + drawW, top + drawH)
+        val bmpPaint = paint ?: Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(source, Rect(0, 0, source.width, source.height), targetRect, bmpPaint)
+    }
+
+    private fun drawShrinkToFitLabel(
+        canvas: Canvas,
+        label: String,
+        cx: Float,
+        baselineY: Float,
+        maxWidth: Float,
+        startSize: Float,
+        color: Int,
+        minSize: Float = 14f
+    ) {
+        val clean = label.trim().uppercase()
+        if (clean.isEmpty() || maxWidth <= 0f) return
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            isFakeBoldText = true
+            letterSpacing = 0.06f
+            textAlign = Paint.Align.CENTER
+        }
+        var ts = startSize.coerceAtLeast(minSize)
+        labelPaint.textSize = ts
+        while (labelPaint.measureText(clean) > maxWidth && ts > minSize) {
+            ts = (ts * 0.92f).coerceAtLeast(minSize)
+            labelPaint.textSize = ts
+        }
+        canvas.drawText(clean, cx, baselineY, labelPaint)
+    }
+
+    fun computeStickerSheetCells(
+        layout: StickerSheetLayout,
+        pageWidth: Float = 595f,
+        pageHeight: Float = 842f,
+        marginX: Float = 36f,
+        startY: Float = 82f,
+        bottomMargin: Float = 46f,
+        gapX: Float = 20f,
+        gapY: Float = 18f
+    ): List<RectF> {
+        val usableW = (pageWidth - marginX * 2f).coerceAtLeast(1f)
+        val usableH = (pageHeight - startY - bottomMargin).coerceAtLeast(1f)
+        val cols = layout.cols.coerceAtLeast(1)
+        val rows = layout.rows.coerceAtLeast(1)
+        val cellW = (usableW - gapX * (cols - 1)) / cols
+        val cellH = (usableH - gapY * (rows - 1)) / rows
+        val cells = ArrayList<RectF>(layout.count)
+
+        if (layout == StickerSheetLayout.UP_5) {
+            val topRowTotalW = 2f * cellW + gapX
+            val topStartX = marginX + (usableW - topRowTotalW) / 2f
+            val top0 = startY
+            val bottom0 = top0 + cellH
+            for (c in 0 until 2) {
+                val left = topStartX + c * (cellW + gapX)
+                cells.add(RectF(left, top0, left + cellW, bottom0))
+            }
+            val top1 = startY + cellH + gapY
+            val bottom1 = top1 + cellH
+            for (c in 0 until 3) {
+                val left = marginX + c * (cellW + gapX)
+                cells.add(RectF(left, top1, left + cellW, bottom1))
+            }
+            return cells
+        }
+
+        for (r in 0 until rows) {
+            val top = startY + r * (cellH + gapY)
+            val bottom = top + cellH
+            for (c in 0 until cols) {
+                val left = marginX + c * (cellW + gapX)
+                cells.add(RectF(left, top, left + cellW, bottom))
+            }
+        }
+        return cells
+    }
+
+    /**
+     * Wraps any existing [sourceBitmap] (e.g. Freehand artwork) cleanly into any of the 7 [StickerFormat]s.
+     */
+    fun createFormattedStickerFromBitmap(
+        sourceBitmap: Bitmap,
+        format: StickerFormat,
+        customLabel: String = "",
+        badgeColor: Int = AndroidColor.rgb(225, 32, 42)
+    ): Bitmap {
+        val w = format.width
+        val h = format.height
+        val cleanLabel = customLabel.trim().uppercase()
+        val hasLabel = cleanLabel.isNotEmpty()
+
+        return when (format) {
+            StickerFormat.CLEAR_VINYL -> {
+                val resultBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(resultBitmap)
+                drawFittedBitmap(canvas, sourceBitmap, RectF(20f, 20f, w - 20f, h - 20f))
+                resultBitmap
+            }
+
+            StickerFormat.DIE_CUT_VINYL -> {
+                val fittedBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                drawFittedBitmap(Canvas(fittedBitmap), sourceBitmap, RectF(36f, 36f, w - 36f, h - 36f))
+
+                val resultBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(resultBitmap)
+                val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.WHITE
+                    style = Paint.Style.STROKE
+                    strokeWidth = 24f
+                    strokeJoin = Paint.Join.ROUND
+                    strokeCap = Paint.Cap.ROUND
+                }
+                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.WHITE
+                    style = Paint.Style.FILL
+                }
+                val alphaMask = fittedBitmap.extractAlpha()
+                canvas.drawBitmap(alphaMask, 0f, 0f, strokePaint)
+                canvas.drawBitmap(alphaMask, 0f, 0f, fillPaint)
+                canvas.drawBitmap(fittedBitmap, 0f, 0f, null)
+                resultBitmap
+            }
+
+            StickerFormat.HOLOGRAPHIC_FOIL -> {
+                val fittedBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                drawFittedBitmap(Canvas(fittedBitmap), sourceBitmap, RectF(36f, 36f, w - 36f, h - 36f))
+
+                val resultBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(resultBitmap)
+                val holoShader = LinearGradient(
+                    0f, 0f, w.toFloat(), h.toFloat(),
+                    intArrayOf(
+                        AndroidColor.rgb(0, 229, 255),
+                        AndroidColor.rgb(255, 80, 180),
+                        AndroidColor.rgb(255, 220, 0),
+                        AndroidColor.rgb(0, 255, 180),
+                        AndroidColor.rgb(168, 85, 247)
+                    ),
+                    null,
+                    Shader.TileMode.CLAMP
+                )
+                val outerHolo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = holoShader
+                    style = Paint.Style.STROKE
+                    strokeWidth = 30f
+                    strokeJoin = Paint.Join.ROUND
+                    strokeCap = Paint.Cap.ROUND
+                }
+                val innerWhite = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.WHITE
+                    style = Paint.Style.STROKE
+                    strokeWidth = 10f
+                    strokeJoin = Paint.Join.ROUND
+                    strokeCap = Paint.Cap.ROUND
+                }
+                val fillHolo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = holoShader
+                    style = Paint.Style.FILL
+                }
+                val alphaMask = fittedBitmap.extractAlpha()
+                canvas.drawBitmap(alphaMask, 0f, 0f, outerHolo)
+                canvas.drawBitmap(alphaMask, 0f, 0f, fillHolo)
+                canvas.drawBitmap(alphaMask, 0f, 0f, innerWhite)
+                canvas.drawBitmap(fittedBitmap, 0f, 0f, null)
+                resultBitmap
+            }
+
+            StickerFormat.HELLO_MY_NAME_IS -> {
+                val resultBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(resultBitmap)
+                val margin = 28f
+                val cardRect = RectF(margin, margin, w - margin, h - margin)
+
+                val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.WHITE
+                    style = Paint.Style.FILL
+                }
+                canvas.drawRoundRect(cardRect, 48f, 48f, cardPaint)
+
+                val headerBottom = margin + h * 0.27f
+                canvas.save()
+                val clipPath = Path().apply {
+                    addRoundRect(cardRect, 48f, 48f, Path.Direction.CW)
+                }
+                canvas.clipPath(clipPath)
+                val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = badgeColor
+                    style = Paint.Style.FILL
+                }
+                canvas.drawRect(margin, margin, w - margin, headerBottom, headerPaint)
+                canvas.restore()
+
+                val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.WHITE
+                    textSize = h * 0.115f
+                    isFakeBoldText = true
+                    letterSpacing = 0.08f
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.drawText("HELLO", w / 2f, margin + h * 0.145f, titlePaint)
+
+                val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.WHITE
+                    textSize = h * 0.055f
+                    isFakeBoldText = true
+                    letterSpacing = 0.18f
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.drawText("MY NAME IS", w / 2f, margin + h * 0.225f, subPaint)
+
+                val artBottom = if (hasLabel) h - margin - 130f else h - margin - 40f
+                drawFittedBitmap(
+                    canvas,
+                    sourceBitmap,
+                    RectF(70f, headerBottom + 20f, w - 70f, artBottom)
+                )
+
+                if (hasLabel) {
+                    val rulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = AndroidColor.rgb(215, 220, 230)
+                        strokeWidth = 3f
+                    }
+                    canvas.drawLine(80f, h - margin - 114f, w - 80f, h - margin - 114f, rulePaint)
+                    drawShrinkToFitLabel(
+                        canvas = canvas,
+                        label = cleanLabel,
+                        cx = w / 2f,
+                        baselineY = h - margin - 44f,
+                        maxWidth = w - 160f,
+                        startSize = 70f,
+                        color = AndroidColor.rgb(20, 22, 32),
+                        minSize = 14f
+                    )
+                }
+
+                val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = badgeColor
+                    style = Paint.Style.STROKE
+                    strokeWidth = 10f
+                }
+                canvas.drawRoundRect(cardRect, 48f, 48f, borderPaint)
+                resultBitmap
+            }
+
+            StickerFormat.CIRCLE_BADGE -> {
+                val resultBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(resultBitmap)
+                val cx = w / 2f
+                val cy = h / 2f
+                val outerRadius = minOf(w, h) * 0.46f
+
+                val whiteRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.WHITE
+                    style = Paint.Style.FILL
+                }
+                canvas.drawCircle(cx, cy, outerRadius, whiteRingPaint)
+
+                canvas.save()
+                val innerR = outerRadius - 26f
+                val circleClip = Path().apply { addCircle(cx, cy, innerR, Path.Direction.CW) }
+                canvas.clipPath(circleClip)
+
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(24, 26, 36)
+                    style = Paint.Style.FILL
+                }
+                canvas.drawCircle(cx, cy, innerR, bgPaint)
+
+                val artInset = innerR * 0.78f
+                val artBottom = if (hasLabel) cy + artInset * 0.68f else cy + artInset
+                drawFittedBitmap(
+                    canvas,
+                    sourceBitmap,
+                    RectF(cx - artInset, cy - artInset, cx + artInset, artBottom)
+                )
+
+                if (hasLabel) {
+                    val pillTop = cy + innerR * 0.44f
+                    val pillBottom = cy + innerR * 0.72f
+                    val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = AndroidColor.argb(210, 12, 14, 20)
+                        style = Paint.Style.FILL
+                    }
+                    canvas.drawRect(0f, pillTop, w.toFloat(), pillBottom, pillPaint)
+                    drawShrinkToFitLabel(
+                        canvas = canvas,
+                        label = cleanLabel,
+                        cx = cx,
+                        baselineY = (pillTop + pillBottom) * 0.5f + 16f,
+                        maxWidth = innerR * 1.45f,
+                        startSize = 46f,
+                        color = AndroidColor.WHITE,
+                        minSize = 14f
+                    )
+                }
+                canvas.restore()
+
+                val accentRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(0, 229, 255)
+                    style = Paint.Style.STROKE
+                    strokeWidth = 10f
+                }
+                canvas.drawCircle(cx, cy, innerR, accentRing)
+                resultBitmap
+            }
+
+            StickerFormat.BUMPER_SLAP -> {
+                val resultBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(resultBitmap)
+                val pad = 20f
+                val outerRect = RectF(pad, pad, w - pad, h - pad)
+
+                val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.WHITE
+                    style = Paint.Style.FILL
+                }
+                canvas.drawRoundRect(outerRect, 36f, 36f, whitePaint)
+
+                val innerRect = RectF(pad + 18f, pad + 18f, w - pad - 18f, h - pad - 18f)
+                canvas.save()
+                val clipPath = Path().apply { addRoundRect(innerRect, 24f, 24f, Path.Direction.CW) }
+                canvas.clipPath(clipPath)
+
+                val darkBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(24, 26, 36)
+                    style = Paint.Style.FILL
+                }
+                canvas.drawRect(innerRect, darkBg)
+
+                val artBottom = if (hasLabel) innerRect.bottom - 86f else innerRect.bottom - 12f
+                drawFittedBitmap(
+                    canvas,
+                    sourceBitmap,
+                    RectF(innerRect.left + 18f, innerRect.top + 12f, innerRect.right - 18f, artBottom)
+                )
+
+                if (hasLabel) {
+                    val stripPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = AndroidColor.argb(220, 12, 14, 22)
+                        style = Paint.Style.FILL
+                    }
+                    canvas.drawRect(innerRect.left, innerRect.bottom - 76f, innerRect.right, innerRect.bottom, stripPaint)
+                    drawShrinkToFitLabel(
+                        canvas = canvas,
+                        label = cleanLabel,
+                        cx = w / 2f,
+                        baselineY = innerRect.bottom - 22f,
+                        maxWidth = innerRect.width() - 80f,
+                        startSize = 42f,
+                        color = AndroidColor.WHITE,
+                        minSize = 14f
+                    )
+                }
+                canvas.restore()
+
+                val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(24, 26, 36)
+                    style = Paint.Style.STROKE
+                    strokeWidth = 6f
+                }
+                canvas.drawRoundRect(innerRect, 24f, 24f, rimPaint)
+                resultBitmap
+            }
+
+            StickerFormat.THERMAL_LABEL -> {
+                val resultBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(resultBitmap)
+                val margin = 24f
+                val cardRect = RectF(margin, margin, w - margin, h - margin)
+
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(248, 248, 244)
+                    style = Paint.Style.FILL
+                }
+                canvas.drawRoundRect(cardRect, 22f, 22f, bgPaint)
+
+                val blackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(18, 18, 22)
+                    style = Paint.Style.FILL
+                }
+                canvas.drawRect(margin + 20f, margin + 20f, w - margin - 20f, margin + 120f, blackPaint)
+
+                val headerText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.WHITE
+                    textSize = 46f
+                    isFakeBoldText = true
+                    letterSpacing = 0.1f
+                }
+                canvas.drawText("PRIORITY SLAP // 228 EXPRESS", margin + 46f, margin + 86f, headerText)
+
+                val artBottom = if (hasLabel) h - margin - 165f else h - margin - 115f
+                drawFittedBitmap(
+                    canvas,
+                    sourceBitmap,
+                    RectF(margin + 36f, margin + 140f, w - margin - 36f, artBottom)
+                )
+
+                if (hasLabel) {
+                    drawShrinkToFitLabel(
+                        canvas = canvas,
+                        label = cleanLabel,
+                        cx = w / 2f,
+                        baselineY = h - margin - 108f,
+                        maxWidth = w - margin * 2f - 80f,
+                        startSize = 46f,
+                        color = AndroidColor.rgb(18, 18, 22),
+                        minSize = 14f
+                    )
+                }
+
+                val barTop = h - margin - 92f
+                val barBottom = h - margin - 26f
+                var bx = margin + 42f
+                val rng = Random(228L)
+                while (bx < w - margin - 52f) {
+                    val bw = 4f + rng.nextInt(14)
+                    canvas.drawRect(bx, barTop, bx + bw, barBottom, blackPaint)
+                    bx += bw + 6f + rng.nextInt(10)
+                }
+
+                val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(18, 18, 22)
+                    style = Paint.Style.STROKE
+                    strokeWidth = 6f
+                }
+                canvas.drawRoundRect(cardRect, 22f, 22f, outline)
+                resultBitmap
+            }
+        }
+    }
+
+    /**
+     * Renders any of the printable/saveable street sticker formats ([StickerFormat]).
+     */
+    fun createFormattedStickerBitmap(
+        config: GraffitiConfig,
+        context: Context,
+        format: StickerFormat
+    ): Bitmap = createFormattedStickerBitmap(config, context, format, "")
+
+    fun createFormattedStickerBitmap(
+        config: GraffitiConfig,
+        context: Context,
+        format: StickerFormat,
+        customLabel: String = ""
+    ): Bitmap {
+        val w = format.width
+        val h = format.height
+        val cleanLabel = customLabel.trim().uppercase()
+        val hasLabel = cleanLabel.isNotEmpty()
+        return when (format) {
+            StickerFormat.CLEAR_VINYL -> {
+                // Crystal-clear transparent vinyl film sticker (no white backing, pure alpha ink + drop shadow)
+                createBitmap(config, width = w, height = h, isTransparent = true, context = context)
+            }
+
+            StickerFormat.DIE_CUT_VINYL -> createDieCutStickerBitmap(config, context, width = w, height = h)
+
+            StickerFormat.HOLOGRAPHIC_FOIL -> {
+                val baseBitmap = createBitmap(config, width = w, height = h, isTransparent = true, context = context)
+                val resultBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(resultBitmap)
+                val holoShader = LinearGradient(
+                    0f, 0f, w.toFloat(), h.toFloat(),
+                    intArrayOf(
+                        AndroidColor.rgb(0, 229, 255),
+                        AndroidColor.rgb(255, 80, 180),
+                        AndroidColor.rgb(255, 220, 0),
+                        AndroidColor.rgb(0, 255, 180),
+                        AndroidColor.rgb(168, 85, 247)
+                    ),
+                    null,
+                    Shader.TileMode.CLAMP
+                )
+                val outerHolo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = holoShader
+                    style = Paint.Style.STROKE
+                    strokeWidth = 30f
+                    strokeJoin = Paint.Join.ROUND
+                    strokeCap = Paint.Cap.ROUND
+                }
+                val innerWhite = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.WHITE
+                    style = Paint.Style.STROKE
+                    strokeWidth = 10f
+                    strokeJoin = Paint.Join.ROUND
+                    strokeCap = Paint.Cap.ROUND
+                }
+                val fillHolo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = holoShader
+                    style = Paint.Style.FILL
+                }
+                val alphaMask = baseBitmap.extractAlpha()
+                canvas.drawBitmap(alphaMask, 0f, 0f, outerHolo)
+                canvas.drawBitmap(alphaMask, 0f, 0f, fillHolo)
+                canvas.drawBitmap(alphaMask, 0f, 0f, innerWhite)
+                canvas.drawBitmap(baseBitmap, 0f, 0f, null)
+                resultBitmap
+            }
+
+            StickerFormat.HELLO_MY_NAME_IS -> {
+                val resultBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(resultBitmap)
+                val margin = 28f
+                val cardRect = android.graphics.RectF(margin, margin, w - margin, h - margin)
+
+                // Outer white die-cut rounded card
+                val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.WHITE
+                    style = Paint.Style.FILL
+                }
+                canvas.drawRoundRect(cardRect, 48f, 48f, cardPaint)
+
+                // Classic street red top header
+                val headerBottom = margin + h * 0.27f
+                canvas.save()
+                val clipPath = Path().apply {
+                    addRoundRect(cardRect, 48f, 48f, Path.Direction.CW)
+                }
+                canvas.clipPath(clipPath)
+                val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(225, 32, 42)
+                    style = Paint.Style.FILL
+                }
+                canvas.drawRect(margin, margin, w - margin, headerBottom, headerPaint)
+                canvas.restore()
+
+                val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.WHITE
+                    textSize = h * 0.115f
+                    isFakeBoldText = true
+                    letterSpacing = 0.08f
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.drawText("HELLO", w / 2f, margin + h * 0.145f, titlePaint)
+
+                val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.WHITE
+                    textSize = h * 0.055f
+                    isFakeBoldText = true
+                    letterSpacing = 0.18f
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.drawText("MY NAME IS", w / 2f, margin + h * 0.225f, subPaint)
+
+                // Tag artwork inside the lower white slap zone
+                val artHeight = if (hasLabel) (h * 0.48f).toInt() else (h * 0.56f).toInt()
+                val artBottom = if (hasLabel) (h - margin - 126f).toInt() else (h - margin - 40f).toInt()
+                val artBitmap = createBitmap(config, width = w - 140, height = artHeight, isTransparent = true, context = context)
+                val dstRect = Rect(70, (headerBottom + 24f).toInt(), w - 70, artBottom)
+                canvas.drawBitmap(artBitmap, Rect(0, 0, artBitmap.width, artBitmap.height), dstRect, null)
+
+                if (hasLabel) {
+                    val rulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = AndroidColor.rgb(215, 220, 230)
+                        strokeWidth = 3f
+                    }
+                    canvas.drawLine(80f, h - margin - 114f, w - 80f, h - margin - 114f, rulePaint)
+                    drawShrinkToFitLabel(
+                        canvas = canvas,
+                        label = cleanLabel,
+                        cx = w / 2f,
+                        baselineY = h - margin - 44f,
+                        maxWidth = w - 160f,
+                        startSize = 70f,
+                        color = AndroidColor.rgb(20, 22, 32),
+                        minSize = 14f
+                    )
+                }
+
+                // Crisp border outline
+                val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(225, 32, 42)
+                    style = Paint.Style.STROKE
+                    strokeWidth = 10f
+                }
+                canvas.drawRoundRect(cardRect, 48f, 48f, borderPaint)
+                resultBitmap
+            }
+
+            StickerFormat.CIRCLE_BADGE -> {
+                val resultBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(resultBitmap)
+                val cx = w / 2f
+                val cy = h / 2f
+                val outerRadius = minOf(w, h) * 0.46f
+
+                val whiteRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.WHITE
+                    style = Paint.Style.FILL
+                }
+                canvas.drawCircle(cx, cy, outerRadius, whiteRingPaint)
+
+                val artBitmap = createBitmap(config, width = w, height = h, isTransparent = false, context = context)
+                canvas.save()
+                val innerR = outerRadius - 26f
+                val circleClip = Path().apply { addCircle(cx, cy, innerR, Path.Direction.CW) }
+                canvas.clipPath(circleClip)
+                canvas.drawBitmap(artBitmap, 0f, 0f, null)
+                if (hasLabel) {
+                    val pillTop = cy + innerR * 0.44f
+                    val pillBottom = cy + innerR * 0.72f
+                    val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = AndroidColor.argb(210, 12, 14, 20)
+                        style = Paint.Style.FILL
+                    }
+                    canvas.drawRect(0f, pillTop, w.toFloat(), pillBottom, pillPaint)
+                    drawShrinkToFitLabel(
+                        canvas = canvas,
+                        label = cleanLabel,
+                        cx = cx,
+                        baselineY = (pillTop + pillBottom) * 0.5f + 16f,
+                        maxWidth = innerR * 1.45f,
+                        startSize = 46f,
+                        color = AndroidColor.WHITE,
+                        minSize = 14f
+                    )
+                }
+                canvas.restore()
+
+                val accentRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(0, 229, 255)
+                    style = Paint.Style.STROKE
+                    strokeWidth = 10f
+                }
+                canvas.drawCircle(cx, cy, innerR, accentRing)
+                resultBitmap
+            }
+
+            StickerFormat.BUMPER_SLAP -> {
+                val resultBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(resultBitmap)
+                val pad = 20f
+                val outerRect = android.graphics.RectF(pad, pad, w - pad, h - pad)
+
+                val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.WHITE
+                    style = Paint.Style.FILL
+                }
+                canvas.drawRoundRect(outerRect, 36f, 36f, whitePaint)
+
+                val innerRect = android.graphics.RectF(pad + 18f, pad + 18f, w - pad - 18f, h - pad - 18f)
+                val artBitmap = createBitmap(config, width = w - 76, height = h - 76, isTransparent = false, context = context)
+                canvas.save()
+                val clipPath = Path().apply { addRoundRect(innerRect, 24f, 24f, Path.Direction.CW) }
+                canvas.clipPath(clipPath)
+                canvas.drawBitmap(artBitmap, Rect(0, 0, artBitmap.width, artBitmap.height), innerRect, null)
+                if (hasLabel) {
+                    val stripPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = AndroidColor.argb(220, 12, 14, 22)
+                        style = Paint.Style.FILL
+                    }
+                    canvas.drawRect(innerRect.left, innerRect.bottom - 76f, innerRect.right, innerRect.bottom, stripPaint)
+                    drawShrinkToFitLabel(
+                        canvas = canvas,
+                        label = cleanLabel,
+                        cx = w / 2f,
+                        baselineY = innerRect.bottom - 22f,
+                        maxWidth = innerRect.width() - 80f,
+                        startSize = 42f,
+                        color = AndroidColor.WHITE,
+                        minSize = 14f
+                    )
+                }
+                canvas.restore()
+
+                val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(24, 26, 36)
+                    style = Paint.Style.STROKE
+                    strokeWidth = 6f
+                }
+                canvas.drawRoundRect(innerRect, 24f, 24f, rimPaint)
+                resultBitmap
+            }
+
+            StickerFormat.THERMAL_LABEL -> {
+                val resultBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(resultBitmap)
+                val margin = 24f
+                val cardRect = android.graphics.RectF(margin, margin, w - margin, h - margin)
+
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(248, 248, 244)
+                    style = Paint.Style.FILL
+                }
+                canvas.drawRoundRect(cardRect, 22f, 22f, bgPaint)
+
+                val blackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(18, 18, 22)
+                    style = Paint.Style.FILL
+                }
+                canvas.drawRect(margin + 20f, margin + 20f, w - margin - 20f, margin + 120f, blackPaint)
+
+                val headerText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.WHITE
+                    textSize = 46f
+                    isFakeBoldText = true
+                    letterSpacing = 0.1f
+                }
+                canvas.drawText("PRIORITY SLAP // 228 EXPRESS", margin + 46f, margin + 86f, headerText)
+
+                // Graffiti artwork on white thermal center
+                val artH = if (hasLabel) h - 350 else h - 300
+                val artBottom = if (hasLabel) (h - margin - 165f).toInt() else (h - margin - 115f).toInt()
+                val artBitmap = createBitmap(config, width = w - 120, height = artH, isTransparent = true, context = context)
+                val dstRect = Rect((margin + 36f).toInt(), (margin + 140f).toInt(), (w - margin - 36f).toInt(), artBottom)
+                canvas.drawBitmap(artBitmap, Rect(0, 0, artBitmap.width, artBitmap.height), dstRect, null)
+
+                if (hasLabel) {
+                    drawShrinkToFitLabel(
+                        canvas = canvas,
+                        label = cleanLabel,
+                        cx = w / 2f,
+                        baselineY = h - margin - 108f,
+                        maxWidth = w - margin * 2f - 80f,
+                        startSize = 46f,
+                        color = AndroidColor.rgb(18, 18, 22),
+                        minSize = 14f
+                    )
+                }
+
+                // Barcode stripes along the bottom
+                val barTop = h - margin - 92f
+                val barBottom = h - margin - 26f
+                var bx = margin + 42f
+                val rng = Random(228L)
+                while (bx < w - margin - 52f) {
+                    val bw = 4f + rng.nextInt(14)
+                    canvas.drawRect(bx, barTop, bx + bw, barBottom, blackPaint)
+                    bx += bw + 6f + rng.nextInt(10)
+                }
+
+                val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(18, 18, 22)
+                    style = Paint.Style.STROKE
+                    strokeWidth = 6f
+                }
+                canvas.drawRoundRect(cardRect, 22f, 22f, outline)
+                resultBitmap
+            }
+        }
+    }
+
+    private fun saveBitmapToGallery(
+        context: Context,
+        bitmap: Bitmap,
+        fileName: String
+    ): Result<Uri> {
+        return try {
+            val contentValues = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/GraffitiCreator")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
+                ?: return Result.failure(Exception("Unable to create media store record"))
+            resolver.openOutputStream(uri)?.use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                contentValues.clear()
+                contentValues.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, contentValues, null, null)
+            }
+            Result.success(uri)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Saves any chosen [StickerFormat] PNG to `Pictures/GraffitiCreator`.
+     */
+    fun saveStickerToGallery(
+        context: Context,
+        config: GraffitiConfig,
+        format: StickerFormat
+    ): Result<Uri> = saveStickerToGallery(context, config, format, "")
+
+    fun saveStickerToGallery(
+        context: Context,
+        config: GraffitiConfig,
+        format: StickerFormat,
+        customLabel: String = ""
+    ): Result<Uri> {
+        return try {
+            val bitmap = createFormattedStickerBitmap(config, context, format, customLabel)
+            val fileName = "sticker_${format.id}_${System.currentTimeMillis()}.png"
+            saveBitmapToGallery(context, bitmap, fileName)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun saveFreehandStickerToGallery(
+        context: Context,
+        sourceBitmap: Bitmap,
+        format: StickerFormat,
+        customLabel: String = ""
+    ): Result<Uri> {
+        return try {
+            if (sourceBitmap.isRecycled) {
+                return Result.failure(IllegalStateException("Source artwork bitmap is recycled"))
+            }
+            val bitmap = createFormattedStickerFromBitmap(sourceBitmap, format, customLabel)
+            val fileName = "sticker_freehand_${format.id}_${System.currentTimeMillis()}.png"
+            saveBitmapToGallery(context, bitmap, fileName)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Generates a printable A4 kiss-cut Sticker Sheet PDF (default 6-up) in the selected [StickerFormat]
+     * with optional dashed cut lines and saves it to `Downloads/GraffitiCreator`.
+     */
+    fun saveStickerSheetPdf(
+        context: Context,
+        config: GraffitiConfig,
+        format: StickerFormat
+    ): Result<Uri> = saveStickerSheetPdf(
+        context = context,
+        config = config,
+        format = format,
+        layout = StickerSheetLayout.UP_6,
+        customLabel = "",
+        sourceBitmap = null,
+        showCutGuides = true,
+        saveToCacheOnly = false
+    )
+
+    fun saveStickerSheetPdf(
+        context: Context,
+        config: GraffitiConfig,
+        format: StickerFormat,
+        layout: StickerSheetLayout = StickerSheetLayout.UP_6,
+        customLabel: String = "",
+        sourceBitmap: Bitmap? = null,
+        showCutGuides: Boolean = true,
+        saveToCacheOnly: Boolean = false
+    ): Result<Uri> {
+        val pdfDoc = PdfDocument()
+        return try {
+            if (sourceBitmap != null && sourceBitmap.isRecycled) {
+                return Result.failure(IllegalStateException("Source artwork bitmap is recycled"))
+            }
+
+            val pageWidth = 595
+            val pageHeight = 842
+            val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create()
+            val page = pdfDoc.startPage(pageInfo)
+            val canvas = page.canvas
+
+            // Clear vinyl uses zero opaque fill so clear sticker film printers lay ink only on artwork + cut guides
+            if (format != StickerFormat.CLEAR_VINYL) {
+                canvas.drawColor(AndroidColor.WHITE)
+            }
+
+            val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = AndroidColor.rgb(20, 22, 32)
+                textSize = 13f
+                isFakeBoldText = true
+                letterSpacing = 0.06f
+            }
+            val sheetKind = if (format == StickerFormat.CLEAR_VINYL) {
+                "CLEAR TRANSPARENT VINYL SHEET"
+            } else {
+                "PRINTABLE STICKER SHEET (${format.displayName.uppercase()})"
+            }
+            canvas.drawText("PROJECT GRAFFITI PRO • $sheetKind", 36f, 42f, headerPaint)
+
+            val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = AndroidColor.rgb(100, 108, 128)
+                textSize = 9f
+            }
+            val tagName = when {
+                customLabel.isNotBlank() -> customLabel.trim().uppercase()
+                sourceBitmap != null -> "FREEHAND PIECE"
+                config.text.trim().isNotEmpty() -> config.text.trim().uppercase()
+                else -> "GRAFFITI"
+            }
+            canvas.drawText(
+                "TAG: $tagName • ${layout.label.uppercase()} KISS-CUT VINYL LAYOUT (A4 300 DPI READY)",
+                36f,
+                58f,
+                subPaint
+            )
+
+            val stickerBitmap = if (sourceBitmap != null) {
+                createFormattedStickerFromBitmap(sourceBitmap, format, customLabel)
+            } else {
+                createFormattedStickerBitmap(config, context, format, customLabel)
+            }
+            val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = AndroidColor.rgb(160, 168, 185)
+                style = Paint.Style.STROKE
+                strokeWidth = 1f
+                pathEffect = android.graphics.DashPathEffect(floatArrayOf(6f, 4f), 0f)
+            }
+
+            val cells = computeStickerSheetCells(layout)
+            val innerPad = if (layout == StickerSheetLayout.UP_1) 16f else 10f
+            for (cell in cells) {
+                val aspect = stickerBitmap.width.toFloat() / stickerBitmap.height.toFloat()
+                var drawW = (cell.width() - innerPad * 2f).coerceAtLeast(1f)
+                var drawH = drawW / aspect
+                val maxH = (cell.height() - innerPad * 2f).coerceAtLeast(1f)
+                if (drawH > maxH) {
+                    drawH = maxH
+                    drawW = drawH * aspect
+                }
+                val dx = cell.left + (cell.width() - drawW) / 2f
+                val dy = cell.top + (cell.height() - drawH) / 2f
+                val dstRect = Rect(dx.toInt(), dy.toInt(), (dx + drawW).toInt(), (dy + drawH).toInt())
+                canvas.drawBitmap(stickerBitmap, Rect(0, 0, stickerBitmap.width, stickerBitmap.height), dstRect, null)
+                if (showCutGuides) {
+                    canvas.drawRoundRect(cell, 10f, 10f, cutPaint)
+                }
+            }
+
+            canvas.drawText("Cut along dashed guides • Project Graffiti Pro Studio", 36f, pageHeight - 20f, subPaint)
+            pdfDoc.finishPage(page)
+
+            if (saveToCacheOnly) {
+                val docsDir = File(context.cacheDir, "documents").apply { mkdirs() }
+                val staleCutoffMs = System.currentTimeMillis() - 600_000L
+                docsDir.listFiles()?.forEach { file ->
+                    if (file.name.startsWith("sticker_sheet_") && file.name.endsWith(".pdf") && file.lastModified() < staleCutoffMs) {
+                        file.delete()
+                    }
+                }
+                val fileName = "sticker_sheet_${format.id}_${layout.name}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.pdf"
+                val outFile = File(docsDir, fileName)
+                FileOutputStream(outFile).use { out ->
+                    pdfDoc.writeTo(out)
+                }
+                val uri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    outFile
+                )
+                return Result.success(uri)
+            }
+
+            val cleanWord = tagName.replace(Regex("[^a-zA-Z0-9]"), "_").take(20)
+            val fileName = "sticker_sheet_${format.id}_${layout.name}_${cleanWord}_${System.currentTimeMillis()}.pdf"
+            val contentValues = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/GraffitiCreator")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                } else {
+                    MediaStore.Files.getContentUri("external")
+                },
+                contentValues
+            ) ?: return Result.failure(Exception("Unable to create sticker sheet PDF"))
+
+            resolver.openOutputStream(uri)?.use { out ->
+                pdfDoc.writeTo(out)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                contentValues.clear()
+                contentValues.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                resolver.update(uri, contentValues, null, null)
+            }
+            Result.success(uri)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            try {
+                pdfDoc.close()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    /**
+     * Prints a sticker sheet PDF directly using Android's [PrintManager].
+     */
+    fun printStickerSheet(
+        context: Context,
+        pdfUri: Uri,
+        jobName: String = "Project Graffiti Sticker Sheet"
+    ): Result<Unit> {
+        return try {
+            var curContext: Context? = context
+            var activity: Activity? = null
+            while (curContext is ContextWrapper) {
+                if (curContext is Activity) {
+                    activity = curContext
+                    break
+                }
+                curContext = curContext.baseContext
+            }
+            val hostContext = activity ?: context
+            val printManager = hostContext.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+                ?: return Result.failure(IllegalStateException("Print service unavailable on this device"))
+
+            val adapter = object : PrintDocumentAdapter() {
+                override fun onLayout(
+                    oldAttributes: PrintAttributes?,
+                    newAttributes: PrintAttributes?,
+                    cancellationSignal: CancellationSignal?,
+                    callback: LayoutResultCallback?,
+                    extras: Bundle?
+                ) {
+                    if (cancellationSignal?.isCanceled == true) {
+                        callback?.onLayoutCancelled()
+                        return
+                    }
+                    val info = PrintDocumentInfo.Builder(jobName)
+                        .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                        .setPageCount(1)
+                        .build()
+                    callback?.onLayoutFinished(info, true)
+                }
+
+                override fun onWrite(
+                    pages: Array<out PageRange>?,
+                    destination: ParcelFileDescriptor?,
+                    cancellationSignal: CancellationSignal?,
+                    callback: WriteResultCallback?
+                ) {
+                    if (cancellationSignal?.isCanceled == true) {
+                        callback?.onWriteCancelled()
+                        return
+                    }
+                    if (destination == null) {
+                        callback?.onWriteFailed("Missing print output destination")
+                        return
+                    }
+                    try {
+                        hostContext.contentResolver.openInputStream(pdfUri)?.use { input ->
+                            FileOutputStream(destination.fileDescriptor).use { output ->
+                                input.copyTo(output)
+                            }
+                        } ?: run {
+                            callback?.onWriteFailed("Unable to open sticker sheet PDF")
+                            return
+                        }
+                        callback?.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                    } catch (t: Throwable) {
+                        callback?.onWriteFailed(t.message ?: "Print write failed")
+                    }
+                }
+            }
+
+            printManager.print(jobName, adapter, PrintAttributes.Builder().build())
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    /**
      * Saves the graffiti design to the public Pictures gallery (MediaStore).
      */
     fun saveToGallery(
         context: Context,
         config: GraffitiConfig,
-        isTransparent: Boolean = false
+        isTransparent: Boolean = false,
+        addWatermark: Boolean = false,
+        isSticker: Boolean = false
     ): Result<Uri> {
         return try {
-            val bitmap = createBitmap(config, width = 1440, height = 1080, isTransparent = isTransparent, context = context)
-            val fileName = "graffiti_${System.currentTimeMillis()}.png"
+            val bitmap = if (isSticker) {
+                createDieCutStickerBitmap(config, context, width = 1440, height = 1080)
+            } else {
+                createBitmap(config, width = 1440, height = 1080, isTransparent = isTransparent, context = context)
+            }
+
+            if (addWatermark && !isTransparent && !isSticker) {
+                val canvas = Canvas(bitmap)
+                drawWatermarkStrip(canvas, bitmap.width, bitmap.height)
+            }
+
+            val prefix = if (isSticker) "sticker_" else "graffiti_"
+            val fileName = "${prefix}${System.currentTimeMillis()}.png"
 
             val contentValues = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
@@ -627,12 +2138,46 @@ object GraffitiRenderer {
     fun createShareUri(
         context: Context,
         config: GraffitiConfig,
-        isTransparent: Boolean = false
+        isTransparent: Boolean = false,
+        addWatermark: Boolean = false,
+        isSticker: Boolean = false
     ): Uri? {
         return try {
-            val bitmap = createBitmap(config, width = 1200, height = 900, isTransparent = isTransparent, context = context)
+            val bitmap = if (isSticker) {
+                createDieCutStickerBitmap(config, context, width = 1200, height = 900)
+            } else {
+                createBitmap(config, width = 1200, height = 900, isTransparent = isTransparent, context = context)
+            }
+
+            if (addWatermark && !isTransparent && !isSticker) {
+                val canvas = Canvas(bitmap)
+                drawWatermarkStrip(canvas, bitmap.width, bitmap.height)
+            }
+
             val cacheDir = File(context.cacheDir, "images").apply { mkdirs() }
-            val shareFile = File(cacheDir, "share_graffiti.png")
+            val shareFile = File(cacheDir, if (isSticker) "share_sticker.png" else "share_graffiti.png")
+            FileOutputStream(shareFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                shareFile
+            )
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    private fun createBitmapShareUri(
+        context: Context,
+        bitmap: Bitmap,
+        fileName: String
+    ): Uri? {
+        return try {
+            val cacheDir = File(context.cacheDir, "images").apply { mkdirs() }
+            val shareFile = File(cacheDir, fileName)
             FileOutputStream(shareFile).use { out ->
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
             }
@@ -648,11 +2193,53 @@ object GraffitiRenderer {
     }
 
     /**
+     * Generates a temporary PNG for the chosen [StickerFormat] (e.g. Clear Sticker)
+     * and returns its content Uri via FileProvider for native Share Sheet sharing.
+     */
+    fun createStickerShareUri(
+        context: Context,
+        config: GraffitiConfig,
+        format: StickerFormat
+    ): Uri? = createStickerShareUri(context, config, format, "")
+
+    fun createStickerShareUri(
+        context: Context,
+        config: GraffitiConfig,
+        format: StickerFormat,
+        customLabel: String = ""
+    ): Uri? {
+        return try {
+            val bitmap = createFormattedStickerBitmap(config, context, format, customLabel)
+            createBitmapShareUri(context, bitmap, "share_sticker_${format.id}.png")
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    fun createFreehandStickerShareUri(
+        context: Context,
+        sourceBitmap: Bitmap,
+        format: StickerFormat,
+        customLabel: String = ""
+    ): Uri? {
+        return try {
+            if (sourceBitmap.isRecycled) return null
+            val bitmap = createFormattedStickerFromBitmap(sourceBitmap, format, customLabel)
+            createBitmapShareUri(context, bitmap, "share_freehand_sticker_${format.id}.png")
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    /**
      * Generates a printable PDF poster with high-res graffiti artwork and saves to Downloads.
      */
     fun saveToPdf(
         context: Context,
-        config: GraffitiConfig
+        config: GraffitiConfig,
+        addWatermark: Boolean = false
     ): Result<Uri> {
         return try {
             val pdfDoc = PdfDocument()
@@ -750,10 +2337,18 @@ object GraffitiRenderer {
             canvas.drawText(effectsStr, frameLeft + 20f, cardTop + 115f, paint)
 
             // Footer notes
-            paint.color = AndroidColor.rgb(100, 105, 125)
-            paint.textSize = 9f
-            paint.isFakeBoldText = false
-            canvas.drawText("Generated with Project Graffiti • Downloadable Printable PDF", 40f, pageHeight - 35f, paint)
+            if (addWatermark) {
+                paint.color = AndroidColor.rgb(255, 220, 0)
+                paint.textSize = 10.5f
+                paint.isFakeBoldText = true
+                paint.letterSpacing = 0.08f
+                canvas.drawText("CREATED WITH PROJECT GRAFFITI • GOOGLE PLAY", 40f, pageHeight - 35f, paint)
+            } else {
+                paint.color = AndroidColor.rgb(100, 105, 125)
+                paint.textSize = 9f
+                paint.isFakeBoldText = false
+                canvas.drawText("PROJECT GRAFFITI PRO STUDIO • FULL PRINT & COMMERCIAL RIGHTS", 40f, pageHeight - 35f, paint)
+            }
 
             paint.color = AndroidColor.rgb(255, 80, 180)
             canvas.drawRect(0f, pageHeight - 6f, pageWidth.toFloat(), pageHeight.toFloat(), paint)
@@ -807,7 +2402,8 @@ object GraffitiRenderer {
      */
     fun createPdfShareUri(
         context: Context,
-        config: GraffitiConfig
+        config: GraffitiConfig,
+        addWatermark: Boolean = false
     ): Uri? {
         return try {
             val pdfDoc = PdfDocument()
@@ -857,6 +2453,19 @@ object GraffitiRenderer {
             canvas.drawText("Letter Style: ${config.fontStyle.displayName}", frameLeft + 20f, cardTop + 55f, paint)
             canvas.drawText("Outline: ${config.outlineThickness.toInt()}px • 3D Block: ${config.shadowDepth.toInt()}px", frameLeft + 20f, cardTop + 75f, paint)
             canvas.drawText("Wall: ${GraffitiPalettes.WALLS.getOrElse(config.wallIndex) { GraffitiPalettes.WALLS[0] }.name}", frameLeft + 20f, cardTop + 95f, paint)
+
+            if (addWatermark) {
+                paint.color = AndroidColor.rgb(255, 220, 0)
+                paint.textSize = 10f
+                paint.isFakeBoldText = true
+                paint.letterSpacing = 0.08f
+                canvas.drawText("CREATED WITH PROJECT GRAFFITI • GOOGLE PLAY", 40f, pageHeight - 35f, paint)
+            } else {
+                paint.color = AndroidColor.rgb(100, 105, 125)
+                paint.textSize = 9f
+                paint.isFakeBoldText = false
+                canvas.drawText("PROJECT GRAFFITI PRO STUDIO • FULL PRINT RIGHTS", 40f, pageHeight - 35f, paint)
+            }
 
             pdfDoc.finishPage(page)
 
@@ -1130,6 +2739,87 @@ object GraffitiRenderer {
                 drawSparkleStar(canvas, textX + textWidth * 0.52f, textY - textHeight * 0.95f, textSize * 0.18f, glintPaint)
                 drawSparkleStar(canvas, textX + textWidth * 0.88f, textY - textHeight * 0.82f, textSize * 0.15f, glintPaint)
             }
+            "nyc_bboy_burner", "NYC_BBOY_BURNER" -> {
+                // Subway wholecar chrome specular shine & B-Boy boombox sparks
+                val shinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = textPaint.typeface
+                    isFakeBoldText = textPaint.isFakeBoldText
+                    textSkewX = textPaint.textSkewX
+                    this.textSize = textPaint.textSize
+                    style = Paint.Style.STROKE
+                    strokeWidth = 4.5f
+                    color = AndroidColor.argb(220, 255, 255, 255)
+                }
+                canvas.drawText(cleanText, textX, textY - textHeight * 0.32f, shinePaint)
+
+                val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(255, 80, 180)
+                    style = Paint.Style.FILL
+                }
+                // B-boy dynamic hip-hop star glints
+                drawSparkleStar(canvas, textX + textWidth * 0.15f, textY - textHeight * 0.92f, textSize * 0.16f, Paint().apply { color = AndroidColor.WHITE })
+                drawSparkleStar(canvas, textX + textWidth * 0.82f, textY - textHeight * 0.9f, textSize * 0.18f, Paint().apply { color = AndroidColor.rgb(0, 220, 255) })
+            }
+            "la_lowrider_chicano", "LA_LOWRIDER_CHICANO" -> {
+                // West Coast Chicano underline flourish & gold chain bevel gleam
+                val scriptFlourish = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(255, 220, 0)
+                    style = Paint.Style.STROKE
+                    strokeWidth = 4.5f
+                    strokeCap = Paint.Cap.ROUND
+                }
+                val path = Path().apply {
+                    moveTo(textX + 10f, textY + 16f)
+                    quadTo(textX + textWidth * 0.5f, textY + 34f, textX + textWidth - 8f, textY + 14f)
+                }
+                canvas.drawPath(path, scriptFlourish)
+                // Gold gleam sparkle
+                drawSparkleStar(canvas, textX + textWidth * 0.9f, textY - textHeight * 0.85f, textSize * 0.16f, Paint().apply { color = AndroidColor.rgb(255, 220, 0) })
+            }
+            "queensbridge_asphalt", "QUEENSBRIDGE_ASPHALT" -> {
+                // Barbed wire scratches & gritty gunmetal bevels
+                val barbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.argb(180, 200, 90, 40)
+                    style = Paint.Style.STROKE
+                    strokeWidth = 3f
+                }
+                canvas.drawLine(textX, textY - textHeight * 0.45f, textX + textWidth, textY - textHeight * 0.45f, barbPaint)
+            }
+            "bronx_sedgwick_jam", "BRONX_SEDGWICK_JAM" -> {
+                // Golden 1970s block party starbursts & vinyl needle glints
+                val goldGlint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.rgb(255, 215, 0)
+                    style = Paint.Style.FILL
+                }
+                drawSparkleStar(canvas, textX + textWidth * 0.22f, textY - textHeight * 0.95f, textSize * 0.18f, goldGlint)
+                drawSparkleStar(canvas, textX + textWidth * 0.74f, textY - textHeight * 0.92f, textSize * 0.18f, goldGlint)
+            }
+            "venice_boardwalk_vibe", "VENICE_BOARDWALK_VIBE" -> {
+                // Sunset turquoise & orange aerosol mist halo
+                val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = textPaint.typeface
+                    isFakeBoldText = textPaint.isFakeBoldText
+                    textSkewX = textPaint.textSkewX
+                    this.textSize = textPaint.textSize
+                    style = Paint.Style.STROKE
+                    strokeWidth = config.outlineThickness * 1.8f
+                    color = AndroidColor.argb(60, 0, 220, 255)
+                }
+                canvas.drawText(cleanText, textX, textY, auraPaint)
+            }
+            "compton_south_central", "COMPTON_SOUTH_CENTRAL" -> {
+                // Candy apple red specular highlight & gold pinstripe
+                val candyShine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = textPaint.typeface
+                    isFakeBoldText = textPaint.isFakeBoldText
+                    textSkewX = textPaint.textSkewX
+                    this.textSize = textPaint.textSize
+                    style = Paint.Style.STROKE
+                    strokeWidth = 4f
+                    color = AndroidColor.argb(200, 255, 230, 230)
+                }
+                canvas.drawText(cleanText, textX, textY - textHeight * 0.3f, candyShine)
+            }
         }
     }
 
@@ -1264,4 +2954,330 @@ object GraffitiRenderer {
         canvas.drawLine(0f, groundY + 25f, vw, groundY + 25f, railPaint)
         canvas.drawLine(0f, groundY + 55f, vw, groundY + 55f, railPaint)
     }
+
+    private fun drawBboyNycStreet(canvas: Canvas, vw: Float, vh: Float, context: Context?) {
+        // Try drawing photoreal street asset if available
+        drawPhotorealAsset(canvas, vw, vh, R.drawable.urban_graffiti_wall_1790841814827, context)
+
+        // Linoleum breakdance mat on sidewalk (bottom area)
+        val matPaint = Paint().apply {
+            shader = LinearGradient(
+                0f, vh * 0.74f, 0f, vh,
+                intArrayOf(AndroidColor.rgb(180, 160, 120), AndroidColor.rgb(140, 120, 85)),
+                null,
+                Shader.TileMode.CLAMP
+            )
+        }
+        val matLeft = vw * 0.12f
+        val matRight = vw * 0.88f
+        canvas.drawRoundRect(matLeft, vh * 0.74f, matRight, vh * 0.98f, 8f, 8f, matPaint)
+
+        // Checkerboard linoleum tiles on mat
+        val tileLine = Paint().apply {
+            color = AndroidColor.argb(80, 80, 60, 40)
+            strokeWidth = 2f
+        }
+        for (x in (matLeft.toInt() until matRight.toInt() step 36)) {
+            canvas.drawLine(x.toFloat(), vh * 0.74f, x.toFloat(), vh * 0.98f, tileLine)
+        }
+
+        // Vintage Boombox silhouette on the corner
+        val radioPaint = Paint().apply {
+            color = AndroidColor.argb(220, 25, 25, 32)
+            style = Paint.Style.FILL
+        }
+        val rx = vw * 0.14f
+        val ry = vh * 0.76f
+        canvas.drawRoundRect(rx, ry, rx + 68f, ry + 38f, 6f, 6f, radioPaint)
+        // Speakers
+        val speakerPaint = Paint().apply {
+            color = AndroidColor.argb(200, 50, 55, 70)
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+        canvas.drawCircle(rx + 16f, ry + 22f, 11f, speakerPaint)
+        canvas.drawCircle(rx + 52f, ry + 22f, 11f, speakerPaint)
+        // Handle
+        canvas.drawLine(rx + 14f, ry - 6f, rx + 54f, ry - 6f, speakerPaint)
+    }
+
+    private fun drawLaAlleyPalms(canvas: Canvas, vw: Float, vh: Float) {
+        // California sunset gradient (twilight purple into warm orange horizon)
+        val sunsetSky = Paint().apply {
+            shader = LinearGradient(
+                0f, 0f, 0f, vh * 0.7f,
+                intArrayOf(
+                    AndroidColor.rgb(55, 22, 68),   // Deep twilight purple
+                    AndroidColor.rgb(160, 48, 72),  // Magenta
+                    AndroidColor.rgb(235, 120, 50), // Golden California orange
+                    AndroidColor.rgb(245, 180, 80)  // Golden hour haze
+                ),
+                floatArrayOf(0f, 0.4f, 0.75f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, vw, vh * 0.7f, sunsetSky)
+
+        // Tall Palm Tree silhouettes on left and right
+        val palmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.argb(220, 18, 12, 24)
+            style = Paint.Style.FILL
+        }
+        drawPalmTree(canvas, vw * 0.08f, vh * 0.68f, vh * 0.55f, palmPaint)
+        drawPalmTree(canvas, vw * 0.92f, vh * 0.68f, vh * 0.5f, palmPaint)
+
+        // Concrete alley wall & asphalt ground
+        val wallPaint = Paint().apply {
+            color = AndroidColor.rgb(42, 38, 44)
+        }
+        canvas.drawRect(0f, vh * 0.45f, vw, vh * 0.82f, wallPaint)
+        drawConcreteTexture(canvas, vw, vh)
+
+        val asphaltPaint = Paint().apply {
+            color = AndroidColor.rgb(24, 22, 26)
+        }
+        canvas.drawRect(0f, vh * 0.82f, vw, vh, asphaltPaint)
+    }
+
+    private fun drawPalmTree(canvas: Canvas, x: Float, baseY: Float, height: Float, paint: Paint) {
+        val trunkPaint = Paint(paint).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 7f
+        }
+        val topY = baseY - height
+        canvas.drawLine(x, baseY, x + 6f, topY, trunkPaint)
+
+        // Palm fronds radiating from top
+        val frondPaint = Paint(paint).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+        val angles = listOf(-1.1f, -0.7f, -0.3f, 0.3f, 0.7f, 1.1f)
+        for (a in angles) {
+            val fx = x + 6f + cos(a) * 45f
+            val fy = topY + sin(a) * 28f + 14f
+            val path = Path().apply {
+                moveTo(x + 6f, topY)
+                quadTo(x + 6f + cos(a) * 25f, topY - 12f, fx, fy)
+            }
+            canvas.drawPath(path, frondPaint)
+        }
+    }
+
+    private fun drawBrooklynRooftop(canvas: Canvas, vw: Float, vh: Float) {
+        drawRooftopSkyline(canvas, vw, vh)
+        // Iconic NYC rooftop wooden water tower silhouette
+        val towerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.argb(230, 20, 16, 26)
+            style = Paint.Style.FILL
+        }
+        val tx = vw * 0.82f
+        val ty = vh * 0.42f
+        // Tank
+        canvas.drawRoundRect(tx, ty, tx + 48f, ty + 56f, 4f, 4f, towerPaint)
+        // Conical roof
+        val roof = Path().apply {
+            moveTo(tx - 4f, ty)
+            lineTo(tx + 24f, ty - 22f)
+            lineTo(tx + 52f, ty)
+            close()
+        }
+        canvas.drawPath(roof, towerPaint)
+        // Stilt legs
+        val stilt = Paint(towerPaint).apply { strokeWidth = 3f; style = Paint.Style.STROKE }
+        canvas.drawLine(tx + 6f, ty + 56f, tx + 2f, ty + 95f, stilt)
+        canvas.drawLine(tx + 42f, ty + 56f, tx + 46f, ty + 95f, stilt)
+        canvas.drawLine(tx + 24f, ty + 56f, tx + 24f, ty + 95f, stilt)
+    }
+
+    private fun drawSubwayStationMta(canvas: Canvas, vw: Float, vh: Float, context: Context?) {
+        // Tiled MTA Subway wall with platform edge
+        drawSubwayTilePattern(canvas, vw, vh)
+
+        // Yellow safety warning strip at platform edge (bottom)
+        val yellowStrip = Paint().apply {
+            color = AndroidColor.rgb(255, 210, 0)
+        }
+        canvas.drawRect(0f, vh * 0.88f, vw, vh * 0.93f, yellowStrip)
+
+        // Track pit at bottom
+        val pitPaint = Paint().apply {
+            color = AndroidColor.rgb(18, 18, 22)
+        }
+        canvas.drawRect(0f, vh * 0.93f, vw, vh, pitPaint)
+
+        // Steel beam I-column on left
+        val beamPaint = Paint().apply {
+            color = AndroidColor.rgb(35, 75, 110)
+        }
+        canvas.drawRect(vw * 0.05f, 0f, vw * 0.12f, vh * 0.88f, beamPaint)
+    }
+
+    private fun drawVeniceBeachWall(canvas: Canvas, vw: Float, vh: Float) {
+        // Pacific Ocean coastal sunset
+        val seaSunset = Paint().apply {
+            shader = LinearGradient(
+                0f, 0f, 0f, vh,
+                intArrayOf(
+                    AndroidColor.rgb(30, 45, 75),   // Deep twilight marine
+                    AndroidColor.rgb(180, 65, 80),  // Sunset coral
+                    AndroidColor.rgb(240, 160, 50), // Golden sun
+                    AndroidColor.rgb(40, 40, 48)    // Pavilion concrete
+                ),
+                floatArrayOf(0f, 0.35f, 0.65f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, vw, vh, seaSunset)
+        drawConcreteTexture(canvas, vw, vh)
+        drawPalmTree(canvas, vw * 0.9f, vh * 0.6f, vh * 0.45f, Paint().apply { color = AndroidColor.argb(180, 20, 20, 28) })
+    }
+
+    private fun drawComptonStreet(canvas: Canvas, vw: Float, vh: Float) {
+        // Sun-baked cracked South Central concrete wall
+        val sunWall = Paint().apply {
+            shader = LinearGradient(
+                0f, 0f, 0f, vh,
+                intArrayOf(
+                    AndroidColor.rgb(48, 42, 38),
+                    AndroidColor.rgb(36, 30, 28),
+                    AndroidColor.rgb(22, 18, 18)
+                ),
+                null,
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, vw, vh, sunWall)
+        drawConcreteTexture(canvas, vw, vh)
+
+        // Wall cracks
+        val crackPaint = Paint().apply {
+            color = AndroidColor.argb(140, 15, 12, 12)
+            strokeWidth = 2.5f
+            style = Paint.Style.STROKE
+        }
+        canvas.drawLine(vw * 0.2f, vh * 0.2f, vw * 0.26f, vh * 0.38f, crackPaint)
+        canvas.drawLine(vw * 0.26f, vh * 0.38f, vw * 0.24f, vh * 0.52f, crackPaint)
+        canvas.drawLine(vw * 0.72f, vh * 0.15f, vw * 0.68f, vh * 0.32f, crackPaint)
+    }
+
+    private fun drawCyberpunkWarehouse(canvas: Canvas, vw: Float, vh: Float) {
+        drawBrickPattern(canvas, vw, vh)
+        // Neon cyan & magenta warehouse lighting wash
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, vw, vh,
+                intArrayOf(
+                    AndroidColor.argb(95, 0, 220, 255),
+                    AndroidColor.argb(30, 18, 16, 36),
+                    AndroidColor.argb(95, 255, 0, 128)
+                ),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, vw, vh, glowPaint)
+    }
+
+    private fun drawBiomechFlora(canvas: Canvas, vw: Float, vh: Float) {
+        drawConcreteTexture(canvas, vw, vh)
+        val vinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.argb(140, 20, 220, 130)
+            strokeWidth = 5f
+            style = Paint.Style.STROKE
+        }
+        val sporePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.argb(190, 140, 255, 80)
+            style = Paint.Style.FILL
+        }
+        val rng = Random(77L)
+        for (i in 0 until 6) {
+            val sx = vw * (i / 5f)
+            val path = Path().apply {
+                moveTo(sx, 0f)
+                quadTo(sx + 40f, vh * 0.35f, sx - 25f, vh * 0.7f)
+                quadTo(sx + 20f, vh * 0.85f, sx, vh)
+            }
+            canvas.drawPath(path, vinePaint)
+        }
+        for (i in 0 until 24) {
+            canvas.drawCircle(rng.nextFloat() * vw, rng.nextFloat() * vh, 3f + rng.nextFloat() * 5f, sporePaint)
+        }
+    }
+
+    private fun drawAnamorphicPortal(canvas: Canvas, vw: Float, vh: Float) {
+        drawConcreteTexture(canvas, vw, vh)
+        val cx = vw * 0.5f
+        val cy = vh * 0.5f
+        val maxR = minOf(vw, vh) * 0.44f
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+        }
+        for (rStep in 5 downTo 1) {
+            val radius = maxR * (rStep / 5f)
+            ringPaint.color = if (rStep % 2 == 0) AndroidColor.argb(130, 0, 220, 255) else AndroidColor.argb(130, 255, 140, 40)
+            canvas.drawCircle(cx, cy, radius, ringPaint)
+        }
+    }
+
+    private fun drawLiquidChromeLava(canvas: Canvas, vw: Float, vh: Float) {
+        drawConcreteTexture(canvas, vw, vh)
+        // Glowing magma river at the base of the wall
+        val lavaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, vh * 0.72f, 0f, vh,
+                intArrayOf(
+                    AndroidColor.TRANSPARENT,
+                    AndroidColor.argb(180, 255, 70, 0),
+                    AndroidColor.argb(235, 255, 210, 0)
+                ),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, vh * 0.72f, vw, vh, lavaPaint)
+    }
+
+    private fun drawGlitchVhsWall(canvas: Canvas, vw: Float, vh: Float) {
+        drawConcreteTexture(canvas, vw, vh)
+        val scanPaint = Paint().apply {
+            color = AndroidColor.argb(45, 0, 220, 255)
+            strokeWidth = 2f
+        }
+        var y = 0f
+        while (y < vh) {
+            canvas.drawLine(0f, y, vw, y, scanPaint)
+            y += 10f
+        }
+        val glitchBar = Paint().apply { color = AndroidColor.argb(70, 255, 0, 128) }
+        canvas.drawRect(0f, vh * 0.24f, vw, vh * 0.27f, glitchBar)
+        glitchBar.color = AndroidColor.argb(70, 0, 220, 255)
+        canvas.drawRect(0f, vh * 0.71f, vw, vh * 0.73f, glitchBar)
+    }
+
+    private fun drawStainedGlassWall(canvas: Canvas, vw: Float, vh: Float) {
+        val beamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, vw, vh,
+                intArrayOf(
+                    AndroidColor.argb(90, 255, 210, 80),
+                    AndroidColor.argb(70, 180, 100, 255),
+                    AndroidColor.argb(90, 0, 220, 255)
+                ),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, vw, vh, beamPaint)
+        val leadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.argb(120, 10, 10, 16)
+            strokeWidth = 3f
+            style = Paint.Style.STROKE
+        }
+        for (i in 1..4) {
+            canvas.drawLine(vw * (i / 5f), 0f, vw * ((i - 0.5f) / 5f), vh, leadPaint)
+        }
+    }
 }
+

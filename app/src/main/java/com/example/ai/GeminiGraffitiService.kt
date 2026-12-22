@@ -8,6 +8,14 @@ import com.example.model.GraffitiPalettes
 import com.example.model.MascotCharacter
 import com.example.model.MascotPosition
 import com.example.model.WallType
+import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.FirebaseAIException
+import com.google.firebase.ai.type.GenerativeBackend
+import com.google.firebase.ai.type.ResponseStoppedException
+import com.google.firebase.ai.type.generationConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -37,7 +45,7 @@ data class GeminiGraffitiDesign(
     val drips: Boolean = true,
     val splats: Boolean = true
 ) {
-    fun toGraffitiConfig(baseConfig: GraffitiConfig): GraffitiConfig {
+    fun toGraffitiConfig(baseConfig: GraffitiConfig = GraffitiConfig()): GraffitiConfig {
         val wallIdx = GraffitiPalettes.WALLS.indexOfFirst { it.type == wallType }.coerceAtLeast(0)
         return baseConfig.copy(
             text = tagText.uppercase(),
@@ -60,13 +68,47 @@ data class GeminiGraffitiDesign(
 
 object GeminiGraffitiService {
     private const val TAG = "GeminiGraffitiService"
-    private const val MODEL = "gemini-3.5-flash"
+    const val MODEL = "gemini-3.5-flash-lite"
+    const val MODEL_FALLBACK = "gemini-3.5-flash-lite"
     private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
+    @Volatile
+    var lastCallWasRealAi: Boolean = false
+
     private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
         .build()
+
+    private fun isFirebaseAvailable(): Boolean {
+        return try {
+            com.google.firebase.FirebaseApp.getInstance() != null
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    // Initialize the Gemini Developer API backend service via Firebase AI Logic SDK
+    private val firebaseDesignModel: GenerativeModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = MODEL,
+            generationConfig = generationConfig {
+                temperature = 0.7f
+                responseMimeType = "application/json"
+            }
+        )
+    }
+
+    private val firebaseTagModel: GenerativeModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = MODEL,
+            generationConfig = generationConfig {
+                temperature = 0.8f
+                responseMimeType = "application/json"
+            }
+        )
+    }
 
     fun isApiKeyConfigured(): Boolean {
         return try {
@@ -78,51 +120,161 @@ object GeminiGraffitiService {
     }
 
     /**
-     * Generates custom wildstyle graffiti attributes using Gemini 3.5 Flash
+     * Generates custom wildstyle graffiti attributes using Firebase AI Logic SDK (gemini-3.5-flash-lite),
+     * or Gemini REST API when an explicit BYOK [customApiKey] is supplied.
+     * Never silently falls back to heuristic designs on failure.
      */
     suspend fun generateCustomGraffiti(
         userPrompt: String,
-        currentConfig: GraffitiConfig
+        currentConfig: GraffitiConfig,
+        customApiKey: String? = null
     ): Result<GeminiGraffitiDesign> = withContext(Dispatchers.IO) {
-        val apiKey = try { BuildConfig.GEMINI_API_KEY } catch (_: Exception) { "" }
-
-        if (apiKey.isNullOrBlank() || apiKey == "MY_GEMINI_API_KEY") {
-            // Intelligent fallback heuristic when API key is not configured in Secrets
-            return@withContext Result.success(generateHeuristicDesign(userPrompt, currentConfig))
+        lastCallWasRealAi = false
+        val cleanedPrompt = userPrompt.trim(' ', '"', '\'', '\t', '\n', '\r')
+        if (cleanedPrompt.isBlank()) {
+            Log.e(TAG, "AI failure [code=BLANK_INPUT]: userPrompt is blank")
+            return@withContext Result.failure(AiServiceException("BLANK_INPUT", AI_UNAVAILABLE_MESSAGE))
         }
 
-        try {
-            val systemPrompt = """
-                You are an expert NYC and European legendary street graffiti artist and graphic designer.
-                Given a user prompt or theme, design custom graffiti graphics and return ONLY valid JSON matching this schema:
-                {
-                  "tagText": "1-8 uppercase characters max without spaces, e.g. BURNER, VIBE, PSYCHO, TOXIC",
-                  "styleTitle": "Creative graffiti name e.g. Toxic Subway Wholecar",
-                  "description": "Short 1-2 sentence description of the artwork style and aesthetic vibe",
-                  "artistAdvice": "One pro graffiti aerosol spray tip for this specific piece",
-                  "fontStyle": "One of: WILDSTYLE, DON_GRAFFITI, SISTER_SPRAY, MOST_WASTED, URBAN_JUNGLE, SEMI_WILD",
-                  "fillColorIndex": 0 to 14 integer,
-                  "isGradient": boolean,
-                  "gradientColorIndex": 0 to 14 integer,
-                  "outlineColorIndex": 0 to 4 integer,
-                  "wallType": "One of: SUBWAY_CAR, DARK_ALLEY, ROLLUP_SHUTTER, FREIGHT_YARD, CONCRETE_SLAB, BRICK_WAREHOUSE, ROOFTOP_SKYLINE",
-                  "mascot": "One of: SPRAY_CAN, ALLEY_RAT, MECH_BOT, ASTRO_CADET, STREET_BULLDOG, NONE",
-                  "mascotPosition": "One of: TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT",
-                  "outlineThickness": number between 12 and 22,
-                  "shadowDepth": number between 14 and 26,
-                  "highlights": boolean,
-                  "drips": boolean,
-                  "bubbles": boolean,
-                  "cracks": boolean
-                }
-            """.trimIndent()
+        val explicitKey = customApiKey?.trim()
+        if (!explicitKey.isNullOrBlank() && explicitKey.length < 20) {
+            Log.e(TAG, "AI failure [code=INVALID_BYOK_KEY]: customApiKey length < 20")
+            return@withContext Result.failure(AiServiceException("INVALID_BYOK_KEY", AI_UNAVAILABLE_MESSAGE))
+        }
 
+        val systemPrompt = """
+            You are an expert NYC and European legendary street graffiti artist and graphic designer.
+            Given a user prompt or theme, design custom graffiti graphics and return ONLY valid JSON matching this schema:
+            {
+              "tagText": "1-8 uppercase characters max without spaces, e.g. BURNER, VIBE, PSYCHO, TOXIC",
+              "styleTitle": "Creative graffiti name e.g. Toxic Subway Wholecar",
+              "description": "Short 1-2 sentence description of the artwork style and aesthetic vibe",
+              "artistAdvice": "One pro graffiti aerosol spray tip for this specific piece",
+              "fontStyle": "One of: WILDSTYLE, DON_GRAFFITI, SISTER_SPRAY, MOST_WASTED, URBAN_JUNGLE, SEMI_WILD",
+              "fillColorIndex": 0 to 14 integer,
+              "isGradient": boolean,
+              "gradientColorIndex": 0 to 14 integer,
+              "outlineColorIndex": 0 to 4 integer,
+              "wallType": "One of: SUBWAY_CAR, DARK_ALLEY, ROLLUP_SHUTTER, FREIGHT_YARD, CONCRETE_SLAB, BRICK_WAREHOUSE, ROOFTOP_SKYLINE",
+              "mascot": "One of: SPRAY_CAN, ALLEY_RAT, MECH_BOT, ASTRO_CADET, STREET_BULLDOG, NONE",
+              "mascotPosition": "One of: TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT",
+              "outlineThickness": number between 12 and 22,
+              "shadowDepth": number between 14 and 26,
+              "highlights": boolean,
+              "drips": boolean,
+              "bubbles": boolean,
+              "cracks": boolean
+            }
+        """.trimIndent()
+        val fullPrompt = "$systemPrompt\n\nUser request: $userPrompt"
+
+        if (!explicitKey.isNullOrBlank()) {
+            return@withContext executeDesignViaRest(fullPrompt, explicitKey)
+        }
+
+        if (!isFirebaseAvailable()) {
+            Log.e(TAG, "AI failure [code=FIREBASE_UNAVAILABLE]: FirebaseApp is not initialized")
+            return@withContext Result.failure(AiServiceException("FIREBASE_UNAVAILABLE", AI_UNAVAILABLE_MESSAGE))
+        }
+
+        return@withContext try {
+            val response = firebaseDesignModel.generateContent(fullPrompt)
+            val text = response.text
+            val parsed = if (!text.isNullOrBlank()) parseDesignObjectJson(text) else null
+            if (parsed != null) {
+                lastCallWasRealAi = true
+                Result.success(parsed)
+            } else {
+                Log.e(TAG, "AI failure [code=INVALID_JSON_RESPONSE]: blank or unparseable Firebase AI design JSON")
+                Result.failure(AiServiceException("INVALID_JSON_RESPONSE", AI_UNAVAILABLE_MESSAGE))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ResponseStoppedException) {
+            val finishReason = e.response.candidates.firstOrNull()?.finishReason
+            val errorCode = finishReason?.name ?: "RESPONSE_STOPPED"
+            Log.e(TAG, "AI failure [code=$errorCode]: Firebase AI design response stopped", e)
+            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
+        } catch (e: FirebaseAIException) {
+            val errorCode = e::class.simpleName ?: "FIREBASE_AI_ERROR"
+            Log.e(TAG, "AI failure [code=$errorCode]: ${e.message}", e)
+            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
+        } catch (t: Throwable) {
+            val errorCode = t::class.simpleName ?: "FIREBASE_AI_ERROR"
+            Log.e(TAG, "AI failure [code=$errorCode]: ${t.message}", t)
+            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
+        }
+    }
+
+    /**
+     * Generates a curated list of creative graffiti tags and crew aliases via gemini-3.5-flash-lite.
+     * Never silently falls back to static tag lists on failure.
+     */
+    suspend fun suggestGraffitiTags(
+        theme: String,
+        customApiKey: String? = null
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        lastCallWasRealAi = false
+        val cleanedTheme = theme.trim(' ', '"', '\'', '\t', '\n', '\r')
+        if (cleanedTheme.isBlank()) {
+            Log.e(TAG, "AI failure [code=BLANK_INPUT]: theme is blank")
+            return@withContext Result.failure(AiServiceException("BLANK_INPUT", AI_UNAVAILABLE_MESSAGE))
+        }
+
+        val explicitKey = customApiKey?.trim()
+        if (!explicitKey.isNullOrBlank() && explicitKey.length < 20) {
+            Log.e(TAG, "AI failure [code=INVALID_BYOK_KEY]: customApiKey length < 20")
+            return@withContext Result.failure(AiServiceException("INVALID_BYOK_KEY", AI_UNAVAILABLE_MESSAGE))
+        }
+
+        val prompt = "Generate 6 legendary, punchy graffiti artist tag names (3-6 letters each, uppercase, no numbers) matching the theme: $theme. Return as JSON array of strings: [\"TAG1\", \"TAG2\", ...]"
+
+        if (!explicitKey.isNullOrBlank()) {
+            return@withContext executeTagsViaRest(prompt, explicitKey)
+        }
+
+        if (!isFirebaseAvailable()) {
+            Log.e(TAG, "AI failure [code=FIREBASE_UNAVAILABLE]: FirebaseApp is not initialized")
+            return@withContext Result.failure(AiServiceException("FIREBASE_UNAVAILABLE", AI_UNAVAILABLE_MESSAGE))
+        }
+
+        return@withContext try {
+            val response = firebaseTagModel.generateContent(prompt)
+            val text = response.text
+            val parsed = if (!text.isNullOrBlank()) parseTagsArrayJson(text) else null
+            if (!parsed.isNullOrEmpty()) {
+                lastCallWasRealAi = true
+                Result.success(parsed)
+            } else {
+                Log.e(TAG, "AI failure [code=INVALID_JSON_RESPONSE]: blank or unparseable Firebase AI tags JSON")
+                Result.failure(AiServiceException("INVALID_JSON_RESPONSE", AI_UNAVAILABLE_MESSAGE))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ResponseStoppedException) {
+            val finishReason = e.response.candidates.firstOrNull()?.finishReason
+            val errorCode = finishReason?.name ?: "RESPONSE_STOPPED"
+            Log.e(TAG, "AI failure [code=$errorCode]: Firebase AI tags response stopped", e)
+            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
+        } catch (e: FirebaseAIException) {
+            val errorCode = e::class.simpleName ?: "FIREBASE_AI_ERROR"
+            Log.e(TAG, "AI failure [code=$errorCode]: ${e.message}", e)
+            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
+        } catch (t: Throwable) {
+            val errorCode = t::class.simpleName ?: "FIREBASE_AI_ERROR"
+            Log.e(TAG, "AI failure [code=$errorCode]: ${t.message}", t)
+            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
+        }
+    }
+
+    private fun executeDesignViaRest(fullPrompt: String, apiKey: String): Result<GeminiGraffitiDesign> {
+        return try {
             val requestJson = JSONObject().apply {
                 val contents = JSONArray().apply {
                     put(JSONObject().apply {
                         val parts = JSONArray().apply {
                             put(JSONObject().apply {
-                                put("text", "$systemPrompt\n\nUser request: $userPrompt")
+                                put("text", fullPrompt)
                             })
                         }
                         put("parts", parts)
@@ -137,40 +289,29 @@ object GeminiGraffitiService {
 
             val url = "$BASE_URL/$MODEL:generateContent?key=$apiKey"
             val body = requestJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-            val request = Request.Builder()
-                .url(url)
-                .post(body)
-                .build()
+            val request = Request.Builder().url(url).post(body).build()
 
-            val response = client.newCall(request).execute()
-            if (!response.isSuccessful) {
-                val errBody = response.body?.string().orEmpty()
-                Log.w(TAG, "Gemini API error ($response.code): $errBody - Falling back to heuristic")
-                return@withContext Result.success(generateHeuristicDesign(userPrompt, currentConfig))
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val errBody = response.body?.string().orEmpty()
+                    val errorCode = "HTTP_${response.code}"
+                    Log.e(TAG, "AI failure [code=$errorCode] for $MODEL: $errBody")
+                    return Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE))
+                }
+                val respBody = response.body?.string().orEmpty()
+                parseRestDesignResponse(respBody)
             }
-
-            val respBody = response.body?.string().orEmpty()
-            val parsedDesign = parseGeminiResponse(respBody)
-                ?: generateHeuristicDesign(userPrompt, currentConfig)
-
-            Result.success(parsedDesign)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error querying Gemini API", e)
-            Result.success(generateHeuristicDesign(userPrompt, currentConfig))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            val errorCode = t::class.simpleName ?: "REST_ERROR"
+            Log.e(TAG, "AI failure [code=$errorCode]: ${t.message}", t)
+            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
         }
     }
 
-    /**
-     * Generates a curated list of creative graffiti tags and crew aliases
-     */
-    suspend fun suggestGraffitiTags(theme: String): Result<List<String>> = withContext(Dispatchers.IO) {
-        val apiKey = try { BuildConfig.GEMINI_API_KEY } catch (_: Exception) { "" }
-        if (apiKey.isNullOrBlank() || apiKey == "MY_GEMINI_API_KEY") {
-            return@withContext Result.success(generateFallbackTags(theme))
-        }
-
-        try {
-            val prompt = "Generate 6 legendary, punchy graffiti artist tag names (3-6 letters each, uppercase, no numbers) matching the theme: $theme. Return as JSON array of strings: [\"TAG1\", \"TAG2\", ...]"
+    private fun executeTagsViaRest(prompt: String, apiKey: String): Result<List<String>> {
+        return try {
             val requestJson = JSONObject().apply {
                 put("contents", JSONArray().apply {
                     put(JSONObject().apply {
@@ -188,43 +329,132 @@ object GeminiGraffitiService {
             val url = "$BASE_URL/$MODEL:generateContent?key=$apiKey"
             val body = requestJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
             val request = Request.Builder().url(url).post(body).build()
-            val response = client.newCall(request).execute()
 
-            if (!response.isSuccessful) {
-                return@withContext Result.success(generateFallbackTags(theme))
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val errBody = response.body?.string().orEmpty()
+                    val errorCode = "HTTP_${response.code}"
+                    Log.e(TAG, "AI failure [code=$errorCode] for $MODEL: $errBody")
+                    return Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE))
+                }
+                val respText = response.body?.string().orEmpty()
+                parseRestTagsResponse(respText)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            val errorCode = t::class.simpleName ?: "REST_ERROR"
+            Log.e(TAG, "AI failure [code=$errorCode]: ${t.message}", t)
+            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
+        }
+    }
+
+    internal fun parseRestDesignResponse(jsonString: String): Result<GeminiGraffitiDesign> {
+        return try {
+            val root = JSONObject(jsonString)
+            val candidates = root.optJSONArray("candidates")
+            if (candidates == null || candidates.length() == 0) {
+                val blockReason = root.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty().trim()
+                val errorCode = if (blockReason.isNotBlank()) blockReason else "NO_CANDIDATES"
+                Log.e(TAG, "AI failure [code=$errorCode]: no candidates in REST design response")
+                return Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE))
             }
 
-            val respText = response.body?.string().orEmpty()
-            val root = JSONObject(respText)
-            val candidates = root.optJSONArray("candidates")
-            val firstCandidate = candidates?.optJSONObject(0)
-            val content = firstCandidate?.optJSONObject("content")
-            val parts = content?.optJSONArray("parts")
-            val text = parts?.optJSONObject(0)?.optString("text").orEmpty()
+            val text = extractTextFromCandidate(candidates.optJSONObject(0))
+            val parsed = if (!text.isNullOrBlank()) parseDesignObjectJson(text) else null
+            if (parsed != null) {
+                lastCallWasRealAi = true
+                Result.success(parsed)
+            } else {
+                Log.e(TAG, "AI failure [code=INVALID_JSON_RESPONSE]: unable to parse REST design JSON")
+                Result.failure(AiServiceException("INVALID_JSON_RESPONSE", AI_UNAVAILABLE_MESSAGE))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            val errorCode = t::class.simpleName ?: "REST_PARSE_ERROR"
+            Log.e(TAG, "AI failure [code=$errorCode]: ${t.message}", t)
+            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
+        }
+    }
 
-            val array = JSONArray(text.trim())
+    internal fun parseRestTagsResponse(jsonString: String): Result<List<String>> {
+        return try {
+            val root = JSONObject(jsonString)
+            val candidates = root.optJSONArray("candidates")
+            if (candidates == null || candidates.length() == 0) {
+                val blockReason = root.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty().trim()
+                val errorCode = if (blockReason.isNotBlank()) blockReason else "NO_CANDIDATES"
+                Log.e(TAG, "AI failure [code=$errorCode]: no candidates in REST tags response")
+                return Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE))
+            }
+
+            val text = extractTextFromCandidate(candidates.optJSONObject(0))
+            val parsed = if (!text.isNullOrBlank()) parseTagsArrayJson(text) else null
+            if (!parsed.isNullOrEmpty()) {
+                lastCallWasRealAi = true
+                Result.success(parsed)
+            } else {
+                Log.e(TAG, "AI failure [code=INVALID_JSON_RESPONSE]: unable to parse REST tags JSON")
+                Result.failure(AiServiceException("INVALID_JSON_RESPONSE", AI_UNAVAILABLE_MESSAGE))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            val errorCode = t::class.simpleName ?: "REST_PARSE_ERROR"
+            Log.e(TAG, "AI failure [code=$errorCode]: ${t.message}", t)
+            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
+        }
+    }
+
+    private fun extractTextFromCandidate(candidate: JSONObject?): String? {
+        val parts = candidate?.optJSONObject("content")?.optJSONArray("parts") ?: return null
+        for (i in 0 until parts.length()) {
+            val part = parts.optJSONObject(i) ?: continue
+            if (part.optBoolean("thought", false)) continue
+            val text = part.optString("text")
+            if (text.isNotBlank()) return text
+        }
+        return null
+    }
+
+    internal fun stripMarkdownCodeFences(raw: String): String {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("```")) return trimmed
+        val firstNewline = trimmed.indexOf('\n')
+        val withoutOpening = if (firstNewline != -1) {
+            trimmed.substring(firstNewline + 1)
+        } else {
+            trimmed.removePrefix("```json").removePrefix("```")
+        }
+        val closingIndex = withoutOpening.lastIndexOf("```")
+        val stripped = if (closingIndex != -1) {
+            withoutOpening.substring(0, closingIndex)
+        } else {
+            withoutOpening
+        }
+        return stripped.trim()
+    }
+
+    internal fun parseTagsArrayJson(text: String): List<String>? {
+        return try {
+            val cleaned = stripMarkdownCodeFences(text)
+            val array = JSONArray(cleaned)
             val result = mutableListOf<String>()
             for (i in 0 until array.length()) {
                 val tag = array.optString(i).trim().uppercase()
                 if (tag.isNotBlank()) result.add(tag)
             }
-            Result.success(if (result.isNotEmpty()) result else generateFallbackTags(theme))
+            result.takeIf { it.isNotEmpty() }
         } catch (e: Exception) {
-            Result.success(generateFallbackTags(theme))
+            Log.e(TAG, "Error parsing Gemini tags JSON", e)
+            null
         }
     }
 
-    private fun parseGeminiResponse(jsonString: String): GeminiGraffitiDesign? {
+    internal fun parseDesignObjectJson(text: String): GeminiGraffitiDesign? {
         return try {
-            val root = JSONObject(jsonString)
-            val candidates = root.optJSONArray("candidates")
-            val text = candidates?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optString("text") ?: return null
-
-            val json = JSONObject(text.trim())
+            val json = JSONObject(stripMarkdownCodeFences(text))
             val tag = json.optString("tagText", "WILD").trim().uppercase().take(8)
             val styleTitle = json.optString("styleTitle", "Gemini AI Wildstyle")
             val description = json.optString("description", "Custom graffiti crafted with Gemini AI design engine.")
@@ -267,7 +497,7 @@ object GeminiGraffitiService {
         }
     }
 
-    private fun generateHeuristicDesign(prompt: String, currentConfig: GraffitiConfig): GeminiGraffitiDesign {
+    fun generateHeuristicDesign(prompt: String, currentConfig: GraffitiConfig): GeminiGraffitiDesign {
         val lower = prompt.lowercase()
         val tagWords = prompt.trim().split(" ", "-", "_").filter { it.isNotBlank() }
         val extractedTag = tagWords.firstOrNull { it.length in 2..7 }?.uppercase() ?: currentConfig.text.ifBlank { "AERO" }
@@ -381,7 +611,7 @@ object GeminiGraffitiService {
         }
     }
 
-    private fun generateFallbackTags(theme: String): List<String> {
+    fun generateFallbackTags(theme: String): List<String> {
         val lower = theme.lowercase()
         return when {
             lower.contains("cyber") || lower.contains("future") -> listOf("CYBER", "NEXUS", "GLITCH", "MECHA", "VOLT", "SYNTH")

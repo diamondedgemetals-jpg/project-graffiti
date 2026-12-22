@@ -1,0 +1,269 @@
+import * as http from "node:http";
+import { URL } from "node:url";
+import { App, ServiceAccount, applicationDefault, cert, getApp, getApps, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
+import { getFirestore } from "firebase-admin/firestore";
+import { FIRESTORE_DATABASE_ID } from "./catalog";
+import {
+  AdMobSsvVerifier,
+  DomainError,
+  FirestoreLike,
+  PlayPurchaseVerifier,
+  admobSsvCallbackHandler,
+  consumeSprayCanTokenHandler,
+  recordRewardedAdTokenHandler,
+  verifyPlayPurchaseHandler,
+} from "./handlers";
+import { createGooglePlayVerifier, googleAdMobSsvVerifier } from "./verifiers";
+
+const MAX_BODY_BYTES = 64 * 1024;
+
+export interface ServerDeps {
+  isConfigured: () => boolean;
+  getDb: () => FirestoreLike;
+  verifyIdToken: (idToken: string) => Promise<string>;
+  playVerifier: PlayPurchaseVerifier;
+  admobSsvVerifier: AdMobSsvVerifier;
+}
+
+class HttpStatusError extends Error {
+  constructor(
+    public readonly statusCode: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+function parseServiceAccountFromEnv(rawValue: string): ServiceAccount {
+  const trimmed = rawValue.trim();
+  const jsonString = trimmed.startsWith("{")
+    ? trimmed
+    : Buffer.from(trimmed, "base64").toString("utf8");
+  return JSON.parse(jsonString) as ServiceAccount;
+}
+
+export function createFirebaseDeps(): ServerDeps {
+  let cachedApp: App | null = null;
+  let cachedDb: FirestoreLike | null = null;
+
+  const hasEnvCredentials = (): boolean => {
+    const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+    const gacPath = process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim();
+    return Boolean(rawJson || gacPath);
+  };
+
+  const getFirebaseApp = (): App => {
+    if (cachedApp) return cachedApp;
+    if (getApps().length > 0) {
+      cachedApp = getApp();
+      return cachedApp;
+    }
+    const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+    if (rawJson) {
+      const serviceAccount = parseServiceAccountFromEnv(rawJson);
+      cachedApp = initializeApp({ credential: cert(serviceAccount) });
+      return cachedApp;
+    }
+    if (process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim()) {
+      cachedApp = initializeApp({ credential: applicationDefault() });
+      return cachedApp;
+    }
+    throw new HttpStatusError(
+      503,
+      "Firebase Admin credentials are not configured. Set FIREBASE_SERVICE_ACCOUNT_JSON or GOOGLE_APPLICATION_CREDENTIALS."
+    );
+  };
+
+  const getDb = (): FirestoreLike => {
+    if (cachedDb) return cachedDb;
+    const app = getFirebaseApp();
+    cachedDb = getFirestore(app, FIRESTORE_DATABASE_ID) as unknown as FirestoreLike;
+    return cachedDb;
+  };
+
+  const verifyIdToken = async (idToken: string): Promise<string> => {
+    const app = getFirebaseApp();
+    try {
+      const decoded = await getAuth(app).verifyIdToken(idToken);
+      if (!decoded.uid) {
+        throw new HttpStatusError(401, "Invalid Firebase ID token.");
+      }
+      return decoded.uid;
+    } catch (err) {
+      if (err instanceof HttpStatusError) throw err;
+      throw new HttpStatusError(401, "Invalid or expired Firebase ID token.");
+    }
+  };
+
+  return {
+    isConfigured: hasEnvCredentials,
+    getDb,
+    verifyIdToken,
+    playVerifier: createGooglePlayVerifier(getFirebaseApp),
+    admobSsvVerifier: googleAdMobSsvVerifier,
+  };
+}
+
+function sendJson(res: http.ServerResponse, statusCode: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(payload),
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(payload);
+}
+
+function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    req.on("data", (chunk: Buffer) => {
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_BODY_BYTES) {
+        reject(new HttpStatusError(413, "Request body too large."));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (chunks.length === 0) {
+        resolve({});
+        return;
+      }
+      const raw = Buffer.concat(chunks).toString("utf8").trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          resolve(parsed as Record<string, unknown>);
+        } else {
+          reject(new HttpStatusError(400, "JSON body must be an object."));
+        }
+      } catch {
+        reject(new HttpStatusError(400, "Invalid JSON body."));
+      }
+    });
+    req.on("error", (err) => reject(err));
+  });
+}
+
+function extractBearerToken(req: http.IncomingMessage): string {
+  const header = req.headers.authorization;
+  if (!header) {
+    throw new HttpStatusError(401, "Missing Authorization Bearer token.");
+  }
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  if (!match || !match[1].trim()) {
+    throw new HttpStatusError(401, "Invalid Authorization header format.");
+  }
+  return match[1].trim();
+}
+
+function mapError(err: unknown): { statusCode: number; code: string; message: string } {
+  if (err instanceof HttpStatusError) {
+    return { statusCode: err.statusCode, code: `http-${err.statusCode}`, message: err.message };
+  }
+  if (err instanceof DomainError) {
+    const statusMap: Record<DomainError["code"], number> = {
+      "invalid-argument": 400,
+      unauthenticated: 401,
+      "permission-denied": 403,
+      "failed-precondition": 409,
+    };
+    return { statusCode: statusMap[err.code], code: err.code, message: err.message };
+  }
+  return {
+    statusCode: 500,
+    code: "internal",
+    message: err instanceof Error ? err.message : "Internal server error",
+  };
+}
+
+export function createAppServer(deps: ServerDeps = createFirebaseDeps()): http.Server {
+  return http.createServer(async (req, res) => {
+    try {
+      const method = (req.method ?? "GET").toUpperCase();
+      const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+      const pathname = url.pathname;
+
+      if (method === "GET" && (pathname === "/healthz" || pathname === "/")) {
+        sendJson(res, 200, {
+          ok: true,
+          service: "project-graffiti-api",
+          firestoreConfigured: deps.isConfigured(),
+        });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/admob-ssv") {
+        const db = deps.getDb();
+        const queryParams: Record<string, string | undefined> = {};
+        for (const [k, v] of url.searchParams.entries()) {
+          queryParams[k] = v;
+        }
+        const outcome = await admobSsvCallbackHandler(db, deps.admobSsvVerifier, queryParams);
+        sendJson(res, outcome.status, { ok: outcome.ok, message: outcome.message });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/verify-play-purchase") {
+        const token = extractBearerToken(req);
+        const uid = await deps.verifyIdToken(token);
+        const body = await readJsonBody(req);
+        const result = await verifyPlayPurchaseHandler(deps.getDb(), deps.playVerifier, uid, body);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/record-rewarded-ad-token") {
+        const token = extractBearerToken(req);
+        const uid = await deps.verifyIdToken(token);
+        const body = await readJsonBody(req);
+        const result = await recordRewardedAdTokenHandler(deps.getDb(), uid, body);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/consume-spray-can-token") {
+        const token = extractBearerToken(req);
+        const uid = await deps.verifyIdToken(token);
+        const body = await readJsonBody(req);
+        const result = await consumeSprayCanTokenHandler(deps.getDb(), uid, body);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      sendJson(res, 404, { ok: false, error: "Not found" });
+    } catch (err) {
+      const mapped = mapError(err);
+      sendJson(res, mapped.statusCode, { ok: false, code: mapped.code, error: mapped.message });
+    }
+  });
+}
+
+if (require.main === module) {
+  const port = Number(process.env.PORT || 10000);
+  const host = "0.0.0.0";
+  const server = createAppServer();
+
+  server.listen(port, host, () => {
+    console.log(`project-graffiti-api listening on http://${host}:${port}`);
+  });
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}, shutting down gracefully...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
+}

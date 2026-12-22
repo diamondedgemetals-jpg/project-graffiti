@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "612681731576",
+    "project_id": "project-graffiti-c3b6d",
+    "storage_bucket": "project-graffiti-c3b6d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:612681731576:android:9895e0a7901a6daa675a0d",
+        "android_client_info": {
+          "package_name": "com.aistudio.graffiti.qpmkrz"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "612681731576-nnjr1mrfuin1jjsou6nsvnu8qlmdtp1h.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.graffiti.qpmkrz",
+            "certificate_hash": "d8d337010f2f07463fb9427ea79c34e91c1a8286"
+          }
+        },
+        {
+          "client_id": "612681731576-b6kqh52l32tn3tmkq3lohrjel3tp3d3d.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDbD3mpUBE9GsAMgY6bjW9qIJfIixiiunY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "612681731576-b6kqh52l32tn3tmkq3lohrjel3tp3d3d.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

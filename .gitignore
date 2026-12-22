@@ -17,3 +17,22 @@ local.properties
 .env
 debug.keystore
 *-debug.log
+
+keystore.properties
+*.jks
+*.p12
+build-log.txt
+
+# Node / Firebase Functions build artifacts
+functions/node_modules/
+functions/dist/
+.firebase/
+
+# JVM crash dumps and release binaries / sensitive store notes
+hs_err_pid*.log
+replay_pid*.log
+release-*/
+*.aab
+*.apk
+PLAY_CONSOLE_SIGN_IN_DETAILS.txt
+.agents/

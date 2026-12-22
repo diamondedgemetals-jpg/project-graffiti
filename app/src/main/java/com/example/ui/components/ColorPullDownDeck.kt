@@ -894,7 +894,7 @@ private fun TagTypographyTab(
                             }
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = if (isLocked) "${style.description} • Requires Pro Pass ($9.99/yr)" else style.description,
+                                text = if (isLocked) "${style.description} • Requires Pro Pass (From $4.99/yr or $21.99)" else style.description,
                                 fontSize = 11.5.sp,
                                 color = if (isLocked) Color(0xFFFFDC00).copy(alpha = 0.8f) else Color(0xFF8E95AA)
                             )

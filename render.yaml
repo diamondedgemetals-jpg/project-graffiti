@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: project-graffiti-api
+    runtime: node
+    rootDir: functions
+    plan: free
+    region: oregon
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false

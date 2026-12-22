@@ -1,0 +1,96 @@
+package com.example.ai
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.model.GraffitiConfig
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class GeminiGraffitiServiceTest {
+
+    @After
+    fun restoreFirebase() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            val options = FirebaseOptions.Builder()
+                .setApplicationId("1:612681731576:android:9895e0a7901a6daa675a0d")
+                .setProjectId("project-graffiti-c3b6d")
+                .setApiKey("AIzaSyDbD3mpUBE9GsAMgY6bjW9qIJfIixiiunY")
+                .build()
+            FirebaseApp.initializeApp(context, options)
+        }
+    }
+
+    @Test
+    fun testModelConstants() {
+        assertEquals("gemini-3.5-flash-lite", GeminiGraffitiService.MODEL)
+        assertEquals("gemini-3.5-flash-lite", GeminiGraffitiService.MODEL_FALLBACK)
+    }
+
+    @Test
+    fun testGenerateHeuristicDesignCoversKeywords() {
+        val initialConfig = GraffitiConfig()
+
+        val toxicDesign = GeminiGraffitiService.generateHeuristicDesign("Toxic biohazard green slime piece", initialConfig)
+        assertNotNull(toxicDesign)
+        assertTrue(toxicDesign.tagText.isNotBlank())
+        assertNotNull(toxicDesign.styleTitle)
+        val toxicConfig = toxicDesign.toGraffitiConfig()
+        assertNotNull(toxicConfig)
+
+        val cyberDesign = GeminiGraffitiService.generateHeuristicDesign("Cyberpunk mech bot tokyo", initialConfig)
+        assertNotNull(cyberDesign)
+        assertTrue(cyberDesign.tagText.isNotBlank())
+
+        val subwayDesign = GeminiGraffitiService.generateHeuristicDesign("NYC subway burner train", initialConfig)
+        assertNotNull(subwayDesign)
+        assertTrue(subwayDesign.tagText.isNotBlank())
+
+        val cosmicDesign = GeminiGraffitiService.generateHeuristicDesign("Cosmic space star nebula", initialConfig)
+        assertNotNull(cosmicDesign)
+        assertTrue(cosmicDesign.tagText.isNotBlank())
+    }
+
+    @Test
+    fun testGenerateFallbackTagsDirectHelper() {
+        val cyberTags = GeminiGraffitiService.generateFallbackTags("Cyberpunk Neo Tokyo")
+        assertTrue(cyberTags.size >= 5)
+        cyberTags.forEach { assertTrue(it.isNotBlank()) }
+
+        val defaultTags = GeminiGraffitiService.generateFallbackTags("Street")
+        assertTrue(defaultTags.size >= 5)
+        defaultTags.forEach { assertTrue(it.isNotBlank()) }
+    }
+
+    @Test
+    fun testGenerateCustomGraffitiFailsWithoutSilentFallbackWhenUnavailable() = runBlocking {
+        FirebaseApp.clearInstancesForTest()
+        GeminiGraffitiService.lastCallWasRealAi = true
+        val result = GeminiGraffitiService.generateCustomGraffiti("Wildstyle street art", GraffitiConfig())
+        assertTrue("generateCustomGraffiti must fail rather than silently falling back", result.isFailure)
+        assertEquals(AI_UNAVAILABLE_MESSAGE, result.exceptionOrNull()?.message)
+        assertFalse(GeminiGraffitiService.lastCallWasRealAi)
+    }
+
+    @Test
+    fun testSuggestGraffitiTagsFailsWithoutSilentFallbackWhenUnavailable() = runBlocking {
+        FirebaseApp.clearInstancesForTest()
+        GeminiGraffitiService.lastCallWasRealAi = true
+        val result = GeminiGraffitiService.suggestGraffitiTags("Subway")
+        assertTrue("suggestGraffitiTags must fail rather than silently falling back", result.isFailure)
+        assertEquals(AI_UNAVAILABLE_MESSAGE, result.exceptionOrNull()?.message)
+        assertFalse(GeminiGraffitiService.lastCallWasRealAi)
+    }
+}

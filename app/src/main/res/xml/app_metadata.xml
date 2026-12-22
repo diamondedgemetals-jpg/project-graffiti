@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AppFunctionAppMetadata xmlns:appfn="http://schemas.android.com/apk/androidx.appfunctions"
+    appfn:instructions="This app designs custom street graffiti, generates graffiti artist tags, and manages the Black Book sketchbook.
+    Operational Patterns:
+    - Use 'generateGraffitiDesign' to create wildstyle street graffiti graphics from aesthetic themes or descriptions.
+    - Use 'suggestGraffitiTags' to generate authentic street graffiti artist tags and aliases.
+    - Use 'getSavedCreations' to query and view the user's saved Black Book graffiti pieces.
+    - Use 'saveGraffitiToBlackbook' to save a new graffiti creation into the user's Black Book collection.
+    - Use 'openGraffitiStudio' to launch the interactive graffiti canvas editor.
+    Constraints:
+    - Prompts should describe street-art styles, themes, or colors.
+    - Tag text is limited to 16 characters."
+    appfn:displayDescription="@string/app_functions_display_description" />
