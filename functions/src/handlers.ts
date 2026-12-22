@@ -134,6 +134,12 @@ function selectHigherTier(currentTier: string, nextTier: string): string {
   return (rank[nextTier] ?? 0) >= (rank[currentTier] ?? 0) ? nextTier : currentTier;
 }
 
+export interface HandlerConfig {
+  androidPackageName?: string;
+  admobPublisherId?: string;
+  maxRewardedCreditsPerDay?: number;
+}
+
 export async function verifyPlayPurchaseHandler(
   db: FirestoreLike,
   verifier: PlayPurchaseVerifier,
@@ -145,8 +151,11 @@ export async function verifyPlayPurchaseHandler(
     eventId?: string;
     appVersionCode?: number;
   },
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  config: HandlerConfig = {}
 ): Promise<{ alreadyProcessed: boolean; wallet: WalletDocument; eventId: string }> {
+  const expectedPackageName = config.androidPackageName ?? ANDROID_PACKAGE_NAME;
+  const expectedPublisherId = config.admobPublisherId ?? ADMOB_PUBLISHER_ID;
   if (!uid) throw new DomainError("unauthenticated", "Authentication required.");
   const skuId = (input.skuId ?? "").split(":")[0].trim();
   const catalogEntry = resolveSkuCatalogEntry(skuId);
@@ -157,8 +166,8 @@ export async function verifyPlayPurchaseHandler(
   if (!purchaseToken) {
     throw new DomainError("invalid-argument", "purchaseToken is required.");
   }
-  const packageName = (input.packageName ?? ANDROID_PACKAGE_NAME).trim();
-  if (packageName !== ANDROID_PACKAGE_NAME) {
+  const packageName = (input.packageName ?? expectedPackageName).trim();
+  if (packageName !== expectedPackageName) {
     throw new DomainError("permission-denied", "Invalid packageName.");
   }
 
@@ -227,7 +236,7 @@ export async function verifyPlayPurchaseHandler(
       delta: catalogEntry.creditsGranted,
       source: "google_play",
       adUnitId: "",
-      publisherId: ADMOB_PUBLISHER_ID,
+      publisherId: expectedPublisherId,
       appVersionCode: typeof input.appVersionCode === "number" && input.appVersionCode > 0 ? input.appVersionCode : 1,
       platform: "android",
       createdAt: nowMs,
@@ -246,15 +255,18 @@ export async function recordRewardedAdTokenHandler(
     publisherId?: string;
     appVersionCode?: number;
   },
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  config: HandlerConfig = {}
 ): Promise<{ alreadyProcessed: boolean; wallet: WalletDocument; eventId: string }> {
+  const expectedPublisherId = config.admobPublisherId ?? ADMOB_PUBLISHER_ID;
+  const maxPerDay = config.maxRewardedCreditsPerDay ?? MAX_REWARDED_CREDITS_PER_DAY;
   if (!uid) throw new DomainError("unauthenticated", "Authentication required.");
   const adUnitId = (input.adUnitId ?? "").trim();
-  const publisherId = (input.publisherId ?? ADMOB_PUBLISHER_ID).trim();
+  const publisherId = (input.publisherId ?? expectedPublisherId).trim();
   if (!adUnitId) {
     throw new DomainError("invalid-argument", "adUnitId is required.");
   }
-  if (publisherId !== ADMOB_PUBLISHER_ID) {
+  if (publisherId !== expectedPublisherId) {
     throw new DomainError("permission-denied", "Publisher ID mismatch.");
   }
   const eventId = (input.eventId ?? crypto.randomUUID()).trim();
@@ -276,8 +288,8 @@ export async function recordRewardedAdTokenHandler(
     }
 
     const usedToday = currentWallet.rewardedDay === today ? currentWallet.rewardedCountToday : 0;
-    if (usedToday >= MAX_REWARDED_CREDITS_PER_DAY) {
-      throw new DomainError("failed-precondition", `Daily rewarded token cap (${MAX_REWARDED_CREDITS_PER_DAY}/day) reached.`);
+    if (usedToday >= maxPerDay) {
+      throw new DomainError("failed-precondition", `Daily rewarded token cap (${maxPerDay}/day) reached.`);
     }
 
     const nextWallet: WalletDocument = {
@@ -316,8 +328,10 @@ export async function consumeSprayCanTokenHandler(
     source?: string;
     appVersionCode?: number;
   },
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  config: HandlerConfig = {}
 ): Promise<{ alreadyProcessed: boolean; wallet: WalletDocument; tokenKind: "FREE_TOKEN" | "SPRAY_CAN"; eventId: string }> {
+  const expectedPublisherId = config.admobPublisherId ?? ADMOB_PUBLISHER_ID;
   if (!uid) throw new DomainError("unauthenticated", "Authentication required.");
   const eventId = (input.eventId ?? crypto.randomUUID()).trim();
   if (!eventId || eventId.length > 128) {
@@ -375,7 +389,7 @@ export async function consumeSprayCanTokenHandler(
       delta: -1,
       source: (input.source ?? "nano_banana_ai").trim() || "nano_banana_ai",
       adUnitId: "",
-      publisherId: ADMOB_PUBLISHER_ID,
+      publisherId: expectedPublisherId,
       appVersionCode: typeof input.appVersionCode === "number" && input.appVersionCode > 0 ? input.appVersionCode : 1,
       platform: "android",
       createdAt: nowMs,
@@ -389,8 +403,10 @@ export async function admobSsvCallbackHandler(
   db: FirestoreLike,
   verifier: AdMobSsvVerifier,
   queryParams: Record<string, string | undefined>,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  config: HandlerConfig = {}
 ): Promise<{ ok: boolean; status: number; message: string }> {
+  const expectedPublisherId = config.admobPublisherId ?? ADMOB_PUBLISHER_ID;
   const signatureOk = await verifier.verify(queryParams);
   if (!signatureOk) {
     return { ok: false, status: 403, message: "Invalid AdMob SSV signature." };
@@ -408,9 +424,10 @@ export async function admobSsvCallbackHandler(
       {
         eventId: `ssv_${txId}`,
         adUnitId,
-        publisherId: ADMOB_PUBLISHER_ID,
+        publisherId: expectedPublisherId,
       },
-      nowMs
+      nowMs,
+      config
     );
     return { ok: true, status: 200, message: "SSV reward recorded." };
   } catch (err) {

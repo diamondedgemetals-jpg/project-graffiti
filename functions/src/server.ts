@@ -3,11 +3,17 @@ import { URL } from "node:url";
 import { App, ServiceAccount, applicationDefault, cert, getApp, getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
-import { FIRESTORE_DATABASE_ID } from "./catalog";
+import {
+  ADMOB_PUBLISHER_ID,
+  ANDROID_PACKAGE_NAME,
+  FIRESTORE_DATABASE_ID,
+  MAX_REWARDED_CREDITS_PER_DAY,
+} from "./catalog";
 import {
   AdMobSsvVerifier,
   DomainError,
   FirestoreLike,
+  HandlerConfig,
   PlayPurchaseVerifier,
   admobSsvCallbackHandler,
   consumeSprayCanTokenHandler,
@@ -24,6 +30,7 @@ export interface ServerDeps {
   verifyIdToken: (idToken: string) => Promise<string>;
   playVerifier: PlayPurchaseVerifier;
   admobSsvVerifier: AdMobSsvVerifier;
+  handlerConfig?: HandlerConfig;
 }
 
 class HttpStatusError extends Error {
@@ -78,7 +85,8 @@ export function createFirebaseDeps(): ServerDeps {
   const getDb = (): FirestoreLike => {
     if (cachedDb) return cachedDb;
     const app = getFirebaseApp();
-    cachedDb = getFirestore(app, FIRESTORE_DATABASE_ID) as unknown as FirestoreLike;
+    const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || FIRESTORE_DATABASE_ID;
+    cachedDb = getFirestore(app, databaseId) as unknown as FirestoreLike;
     return cachedDb;
   };
 
@@ -96,12 +104,23 @@ export function createFirebaseDeps(): ServerDeps {
     }
   };
 
+  const parsedMaxRewarded = Number(process.env.MAX_REWARDED_CREDITS_PER_DAY);
+  const handlerConfig: HandlerConfig = {
+    androidPackageName: process.env.ANDROID_PACKAGE_NAME?.trim() || ANDROID_PACKAGE_NAME,
+    admobPublisherId: process.env.ADMOB_PUBLISHER_ID?.trim() || ADMOB_PUBLISHER_ID,
+    maxRewardedCreditsPerDay:
+      Number.isFinite(parsedMaxRewarded) && parsedMaxRewarded > 0
+        ? Math.floor(parsedMaxRewarded)
+        : MAX_REWARDED_CREDITS_PER_DAY,
+  };
+
   return {
     isConfigured: hasEnvCredentials,
     getDb,
     verifyIdToken,
     playVerifier: createGooglePlayVerifier(getFirebaseApp),
     admobSsvVerifier: googleAdMobSsvVerifier,
+    handlerConfig,
   };
 }
 
@@ -207,7 +226,13 @@ export function createAppServer(deps: ServerDeps = createFirebaseDeps()): http.S
         for (const [k, v] of url.searchParams.entries()) {
           queryParams[k] = v;
         }
-        const outcome = await admobSsvCallbackHandler(db, deps.admobSsvVerifier, queryParams);
+        const outcome = await admobSsvCallbackHandler(
+          db,
+          deps.admobSsvVerifier,
+          queryParams,
+          Date.now(),
+          deps.handlerConfig
+        );
         sendJson(res, outcome.status, { ok: outcome.ok, message: outcome.message });
         return;
       }
@@ -216,7 +241,14 @@ export function createAppServer(deps: ServerDeps = createFirebaseDeps()): http.S
         const token = extractBearerToken(req);
         const uid = await deps.verifyIdToken(token);
         const body = await readJsonBody(req);
-        const result = await verifyPlayPurchaseHandler(deps.getDb(), deps.playVerifier, uid, body);
+        const result = await verifyPlayPurchaseHandler(
+          deps.getDb(),
+          deps.playVerifier,
+          uid,
+          body,
+          Date.now(),
+          deps.handlerConfig
+        );
         sendJson(res, 200, result);
         return;
       }
@@ -225,7 +257,13 @@ export function createAppServer(deps: ServerDeps = createFirebaseDeps()): http.S
         const token = extractBearerToken(req);
         const uid = await deps.verifyIdToken(token);
         const body = await readJsonBody(req);
-        const result = await recordRewardedAdTokenHandler(deps.getDb(), uid, body);
+        const result = await recordRewardedAdTokenHandler(
+          deps.getDb(),
+          uid,
+          body,
+          Date.now(),
+          deps.handlerConfig
+        );
         sendJson(res, 200, result);
         return;
       }
@@ -234,7 +272,13 @@ export function createAppServer(deps: ServerDeps = createFirebaseDeps()): http.S
         const token = extractBearerToken(req);
         const uid = await deps.verifyIdToken(token);
         const body = await readJsonBody(req);
-        const result = await consumeSprayCanTokenHandler(deps.getDb(), uid, body);
+        const result = await consumeSprayCanTokenHandler(
+          deps.getDb(),
+          uid,
+          body,
+          Date.now(),
+          deps.handlerConfig
+        );
         sendJson(res, 200, result);
         return;
       }
