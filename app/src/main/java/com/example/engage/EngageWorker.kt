@@ -7,7 +7,7 @@ import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
 import com.example.data.SavedGraffiti
 import com.example.model.AppNavigationPage
-import com.example.model.NanoBananaStyle
+import com.example.model.WildstyleTemplate
 import com.google.android.engage.common.datamodel.ClusterType
 import com.google.android.engage.service.AppEngageErrorCode
 import com.google.android.engage.service.AppEngageException
@@ -36,9 +36,9 @@ class EngageWorker(
 
     companion object {
         internal var clientFactoryForTest: ((Context) -> AppEngagePublishClient)? = null
-        internal var recommendationsOverrideForTest: (() -> List<NanoBananaStyle>)? = null
+        internal var recommendationsOverrideForTest: (() -> List<WildstyleTemplate>)? = null
         internal var featuredWorkspacesOverrideForTest: (() -> List<AppNavigationPage>)? = null
-        internal var featuredPresetsOverrideForTest: (() -> List<NanoBananaStyle>)? = null
+        internal var featuredPresetsOverrideForTest: (() -> List<WildstyleTemplate>)? = null
         internal var continuationOverrideForTest: (() -> List<SavedGraffiti>)? = null
 
         internal fun resetForTest() {

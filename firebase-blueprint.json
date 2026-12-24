@@ -39,7 +39,8 @@
         "shadowDepth": { "type": "number" },
         "splatSeed": { "type": "integer" },
         "splatDensity": { "type": "integer" },
-        "createdAt": { "type": "integer" }
+        "createdAt": { "type": "integer" },
+        "extraConfigJson": { "type": "string", "description": "Optional serialized full Blackbook configuration JSON (max 180000 chars)" }
       },
       "required": [
         "id",

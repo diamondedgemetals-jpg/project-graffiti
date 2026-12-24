@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -22,7 +23,6 @@ import com.example.data.GraffitiRepository
 import com.example.model.AppNavigationPage
 import com.example.model.GraffitiFontStyle
 import com.example.model.MascotCharacter
-import com.example.model.NanoBananaPresets
 import com.example.model.WildstylePresets
 import com.example.ui.components.AdMobBannerConfig
 import com.google.firebase.FirebaseApp
@@ -226,78 +226,22 @@ class PerPageUndoRedoDeleteTest {
     }
 
     @Test
-    fun r3_nanoBananaPageRendersAndExecutesUndoRedoDelete() {
-        viewModel.setNavigationPage(AppNavigationPage.NANO_BANANA_AI)
+    fun r3_appNavigationContainsOnlyFreehandAndWildstyle() {
+        assertEquals(
+            listOf(AppNavigationPage.FREEHAND_CANVAS, AppNavigationPage.WILDSTYLE_STUDIO),
+            AppNavigationPage.entries
+        )
+
         composeTestRule.setContent {
             GraffitiScreen(viewModel = viewModel)
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithContentDescription("Go back (Undo)")
-            .assertIsDisplayed()
-            .assertIsNotEnabled()
-        composeTestRule.onNodeWithContentDescription("Redo")
-            .assertIsDisplayed()
-            .assertIsNotEnabled()
-        composeTestRule.onNodeWithContentDescription("Delete")
-            .assertIsDisplayed()
-            .assertIsEnabled()
-
-        // Sketch directly on Nano Banana workspace canvas
-        composeTestRule.onNodeWithTag("nano_banana_drawing_canvas").performTouchInput {
-            swipe(
-                start = Offset(centerX - 80f, centerY - 20f),
-                end = Offset(centerX + 80f, centerY + 20f),
-                durationMillis = 120L
-            )
-        }
-        composeTestRule.waitForIdle()
-        assertEquals(1, viewModel.nanoBananaSketchStrokes.value.size)
-        assertTrue(viewModel.canUndoNanoBanana.value)
-
-        // Select another style as well
-        val style2 = NanoBananaPresets.STYLES[2]
-        composeTestRule.onNodeWithTag("style_card_${style2.id}")
-            .performScrollTo()
-            .performClick()
-        composeTestRule.waitForIdle()
-        assertEquals(style2.id, viewModel.nanoBananaSelectedStyleId.value)
-
-        // Undo reverts style selection
-        composeTestRule.onNodeWithContentDescription("Go back (Undo)")
-            .performScrollTo()
-            .performClick()
-        composeTestRule.waitForIdle()
-        assertEquals(NanoBananaPresets.STYLES[0].id, viewModel.nanoBananaSelectedStyleId.value)
-
-        // Redo reapplies style selection
-        composeTestRule.onNodeWithContentDescription("Redo")
-            .performScrollTo()
-            .performClick()
-        composeTestRule.waitForIdle()
-        assertEquals(style2.id, viewModel.nanoBananaSelectedStyleId.value)
-
-        // Undo again removes sketch stroke
-        composeTestRule.onNodeWithContentDescription("Go back (Undo)")
-            .performScrollTo()
-            .performClick()
-        composeTestRule.waitForIdle()
-        assertTrue(viewModel.nanoBananaSketchStrokes.value.isEmpty())
-
-        // Redo restores sketch stroke
-        composeTestRule.onNodeWithContentDescription("Redo")
-            .performScrollTo()
-            .performClick()
-        composeTestRule.waitForIdle()
-        assertEquals(1, viewModel.nanoBananaSketchStrokes.value.size)
-
-        // Delete clears sketch strokes, prompt, and resets Nano Banana state to Idle
-        composeTestRule.onNodeWithContentDescription("Delete")
-            .performScrollTo()
-            .performClick()
-        composeTestRule.waitForIdle()
-        assertTrue(viewModel.nanoBananaSketchStrokes.value.isEmpty())
-        assertEquals("", viewModel.nanoBananaPrompt.value)
-        assertTrue(viewModel.nanoBananaUiState.value is NanoBananaUiState.Idle)
+        composeTestRule.onNodeWithTag("tab_freehand_canvas").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tab_wildstyle_studio").assertIsDisplayed()
+        assertEquals(
+            0,
+            composeTestRule.onAllNodesWithTag("tab_nano_banana_ai").fetchSemanticsNodes().size
+        )
     }
 }

@@ -206,10 +206,12 @@ test("admobSsvCallbackHandler rejects invalid signature and records valid SSV", 
   assert.equal(good.status, 200);
 });
 
-test("index.ts loads without top-level parameter resolution and exports all 4 V2 triggers", async () => {
+test("index.ts loads without top-level parameter resolution and exports all 6 V2 triggers", async () => {
   const mod = await import("../src/index");
   assert.equal(typeof mod.verifyPlayPurchase, "function");
   assert.equal(typeof mod.recordRewardedAdToken, "function");
   assert.equal(typeof mod.consumeSprayCanToken, "function");
   assert.equal(typeof mod.admobSsvCallback, "function");
+  assert.equal(typeof mod.onGraffitiCloudEvent, "function");
+  assert.equal(typeof mod.onPlayRtdnEvent, "function");
 });

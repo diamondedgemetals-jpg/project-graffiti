@@ -99,14 +99,14 @@ class PaywallAndQuickButtonsComposeTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Personal API Key saved! Unlimited AI enabled.").assertIsDisplayed()
 
-        // Ad-free subscriber hides rewarded ad card; switching to FREE ad-supported wallet shows FREE +1 🍌
-        composeTestRule.onNodeWithText("🍌 REFILLS (0)").performClick()
+        // Ad-free subscriber hides rewarded ad card; switching to FREE ad-supported wallet shows FREE +1 AI
+        composeTestRule.onNodeWithText("🎨 REFILLS (0)").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("btn_watch_rewarded_ad").assertDoesNotExist()
 
         walletState.value = UserWalletState(tier = SubscriptionTier.FREE)
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("FREE +1 🍌").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("FREE +1 AI").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         assertEquals(1, rewardedAdClickCount)
         composeTestRule.onNodeWithTag("banner_paywall_status").assertDoesNotExist()

@@ -36,7 +36,7 @@ enum class SubscriptionTier(
 
     companion object {
         const val PACKOUT_PRO_MAX_BLACKBOOK_ITEMS = 3
-        const val PACKOUT_PRO_MAX_NANO_BANANA_GENERATIONS = 5
+        const val PACKOUT_PRO_MAX_AI_GENERATIONS = 5
 
         fun fromString(value: String?): SubscriptionTier {
             if (value == null) return FREE
@@ -88,7 +88,7 @@ object PlayStoreSkus {
             "100% of Freehand & Wildstyle Studio unlocked all year + Ad-Free",
             "All Pro Caps (Fat Cap, Flare Cap, Drip Mop, Chisel)",
             "All Stencils & Mascots (Cyber Mech, Bulldog, Alley Rat)",
-            "25 Nano Banana 2.1 AI Credits granted every year",
+            "25 AI Paint Credits granted every year",
             "HD Image & Printable Poster PDF (No Watermark)",
             "Unlock Bring-Your-Own-Key (BYOK) Unlimited AI mode"
         )
@@ -106,7 +106,7 @@ object PlayStoreSkus {
         badge = "MOST POPULAR • $0.83/MO (SAVE 55%)",
         features = listOf(
             "Everything in Street King + 100% Ad-Free Experience",
-            "55 Nano Banana 2.1 AI Credits granted every renewal year",
+            "55 AI Paint Credits granted every renewal year",
             "All Concept Walls & Blueprint Mixer (NYC, L.A., Biomech)",
             "8K Wildstyle Prompt Synthesizer & Priority Rendering",
             "Commercial Merchandise & Print-Ready Poster Rights",
@@ -128,7 +128,7 @@ object PlayStoreSkus {
             "Unlimited Freehand & Wildstyle Studio forever",
             "All Pro Caps (Fat Cap, Flare Cap, Drip Mop, Chisel)",
             "All Stencils & Mascots (Cyber Mech, Bulldog, Alley Rat)",
-            "75 Nano Banana 2.1 AI Street Art Credits included",
+            "75 AI Paint Credits included",
             "HD Image & Printable Poster PDF (No Watermark)",
             "Unlock Bring-Your-Own-Key (BYOK) Unlimited AI mode"
         )
@@ -148,7 +148,7 @@ object PlayStoreSkus {
         features = listOf(
             "100% of Freehand & Wildstyle Studio unlocked forever + Ad-Free",
             "All Pro Caps, Stencils & Mascots (Cyber Mech, Bulldog, Alley Rat)",
-            "100 Nano Banana 2.1 AI Street Art Credits included",
+            "100 AI Paint Credits included",
             "All Concept Walls & Blueprint Mixer (NYC, L.A., Biomech)",
             "Commercial Merchandise & Print-Ready Poster PDF Rights",
             "Unlock Bring-Your-Own-Key (BYOK) Unlimited AI mode"
@@ -159,7 +159,7 @@ object PlayStoreSkus {
     val REFILL_15 = SKUConfig(
         skuId = "credits_refill_15_299",
         title = "Starter AI Spray Pack",
-        subtitle = "+15 Nano Banana 2.1 Generations",
+        subtitle = "+15 AI Generations",
         priceDisplay = "$2.99",
         priceCents = 299,
         creditsGranted = 15,
@@ -167,7 +167,7 @@ object PlayStoreSkus {
         isSubscription = false,
         billingPeriodLabel = "Instant top-up",
         features = listOf(
-            "+15 Instant Nano Banana 2.1 Credits",
+            "+15 Instant AI Paint Credits",
             "Credits never expire"
         )
     )
@@ -175,7 +175,7 @@ object PlayStoreSkus {
     val REFILL_45 = SKUConfig(
         skuId = "credits_refill_45_699",
         title = "Pro Crate AI Spray Cans",
-        subtitle = "+45 Nano Banana 2.1 Generations",
+        subtitle = "+45 AI Generations",
         priceDisplay = "$6.99",
         priceCents = 699,
         creditsGranted = 45,
@@ -184,7 +184,7 @@ object PlayStoreSkus {
         billingPeriodLabel = "Instant top-up",
         badge = "BEST REFILL VALUE",
         features = listOf(
-            "+45 Instant Nano Banana 2.1 Credits",
+            "+45 Instant AI Paint Credits",
             "Best value per AI synthesis"
         )
     )
@@ -193,7 +193,7 @@ object PlayStoreSkus {
     val REFILL_50 = SKUConfig(
         skuId = "credits_refill_50_299",
         title = "6-Pack AI Spray Cans (Legacy)",
-        subtitle = "+50 Nano Banana 2.1 Generations",
+        subtitle = "+50 AI Generations",
         priceDisplay = "$2.99",
         priceCents = 299,
         creditsGranted = 50,
@@ -201,7 +201,7 @@ object PlayStoreSkus {
         isSubscription = false,
         billingPeriodLabel = "Instant top-up",
         features = listOf(
-            "+50 Instant Nano Banana 2.1 Credits",
+            "+50 Instant AI Paint Credits",
             "Credits never expire"
         )
     )
@@ -209,7 +209,7 @@ object PlayStoreSkus {
     val REFILL_180 = SKUConfig(
         skuId = "credits_refill_180_699",
         title = "Pro Crate AI Spray Cans (Legacy)",
-        subtitle = "+180 Nano Banana 2.1 Generations",
+        subtitle = "+180 AI Generations",
         priceDisplay = "$6.99",
         priceCents = 699,
         creditsGranted = 180,
@@ -217,7 +217,7 @@ object PlayStoreSkus {
         isSubscription = false,
         billingPeriodLabel = "Instant top-up",
         features = listOf(
-            "+180 Instant Nano Banana 2.1 Credits",
+            "+180 Instant AI Paint Credits",
             "Credits never expire"
         )
     )
@@ -251,7 +251,7 @@ typealias HardcodedBillingCatalog = PlayStoreSkus
 val PLAY_STORE_SKUS: Map<String, SKUConfig> get() = PlayStoreSkus.ALL_SKUS
 
 /**
- * Result of checking whether Nano Banana generation is permitted.
+ * Result of checking whether AI generation is permitted.
  */
 data class CanSynthesizeResult(
     val allowed: Boolean,
@@ -316,11 +316,11 @@ object MonetizationStore {
 }
 
 /**
- * Evaluates whether a user can synthesize images with Nano Banana 2.1.
- * Allows synthesis when [UserWalletState.freeTokens] > 0 OR when the user holds active paid access
+ * Evaluates whether a user can run AI generation.
+ * Allows generation when [UserWalletState.freeTokens] > 0 OR when the user holds active paid access
  * with BYOK or positive [UserWalletState.aiCredits].
  */
-fun canSynthesizeNanoBanana(state: UserWalletState): CanSynthesizeResult {
+fun canGenerateAi(state: UserWalletState): CanSynthesizeResult {
     if (state.canUseByok) {
         return CanSynthesizeResult(allowed = true, usingCustomKey = true)
     }
@@ -346,7 +346,7 @@ fun canSynthesizeNanoBanana(state: UserWalletState): CanSynthesizeResult {
  */
 fun deductAiCredits(state: UserWalletState, cost: Int = 1): UserWalletState {
     val safeCost = cost.coerceAtLeast(1)
-    val check = canSynthesizeNanoBanana(state)
+    val check = canGenerateAi(state)
     if (check.usingCustomKey) {
         return state.copy(totalGenerationsUsed = state.totalGenerationsUsed + 1)
     }

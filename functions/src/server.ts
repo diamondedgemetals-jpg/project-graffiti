@@ -21,6 +21,19 @@ import {
   verifyPlayPurchaseHandler,
 } from "./handlers";
 import { createGooglePlayVerifier, googleAdMobSsvVerifier } from "./verifiers";
+import {
+  GraffitiCloudEvent,
+  GraffitiCloudEventType,
+  PlayRtdnNotification,
+  PubSubPublisher,
+  PubSubPushEnvelope,
+  createGooglePubSubPublisher,
+  decodePubSubJson,
+  handlePlayRtdnEvent,
+  recordCloudEventAudit,
+  resolvePubSubConfig,
+  verifyPubSubPushToken,
+} from "./pubsub";
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -30,6 +43,7 @@ export interface ServerDeps {
   verifyIdToken: (idToken: string) => Promise<string>;
   playVerifier: PlayPurchaseVerifier;
   admobSsvVerifier: AdMobSsvVerifier;
+  pubSubPublisher?: PubSubPublisher;
   handlerConfig?: HandlerConfig;
 }
 
@@ -120,6 +134,7 @@ export function createFirebaseDeps(): ServerDeps {
     verifyIdToken,
     playVerifier: createGooglePlayVerifier(getFirebaseApp),
     admobSsvVerifier: googleAdMobSsvVerifier,
+    pubSubPublisher: createGooglePubSubPublisher(getFirebaseApp, resolvePubSubConfig()),
     handlerConfig,
   };
 }
@@ -212,11 +227,108 @@ export function createAppServer(deps: ServerDeps = createFirebaseDeps()): http.S
       const pathname = url.pathname;
 
       if (method === "GET" && (pathname === "/healthz" || pathname === "/")) {
+        const pubSubCfg = deps.pubSubPublisher?.getConfig() ?? resolvePubSubConfig();
         sendJson(res, 200, {
           ok: true,
           service: "project-graffiti-api",
           firestoreConfigured: deps.isConfigured(),
+          pubsubConfigured: Boolean(deps.pubSubPublisher),
+          pubsubTopic: pubSubCfg.cloudEventsTopic,
         });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/pubsub/status") {
+        const cfg = deps.pubSubPublisher?.getConfig() ?? resolvePubSubConfig();
+        sendJson(res, 200, {
+          ok: true,
+          projectId: cfg.projectId,
+          cloudEventsTopic: cfg.cloudEventsTopic,
+          playRtdnTopic: cfg.playRtdnTopic,
+          dlqTopic: cfg.dlqTopic,
+          publisherEnabled: Boolean(deps.pubSubPublisher),
+          pushTokenRequired: Boolean(cfg.pushToken),
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/pubsub/publish") {
+        const token = extractBearerToken(req);
+        const uid = await deps.verifyIdToken(token);
+        const body = await readJsonBody(req);
+        const eventType = (typeof body.eventType === "string" ? body.eventType : "CLOUD_SERVER_PING") as GraffitiCloudEventType;
+        const allowedEvents = new Set<GraffitiCloudEventType>([
+          "PLAY_PURCHASE_VERIFIED",
+          "REWARDED_AD_TOKEN_GRANTED",
+          "SPRAY_CAN_TOKEN_CONSUMED",
+          "BLACKBOOK_SYNCED",
+          "USER_ACCOUNT_UPDATED",
+          "CLOUD_SERVER_PING",
+        ]);
+        if (!allowedEvents.has(eventType)) {
+          throw new HttpStatusError(400, `Unsupported eventType '${eventType}'.`);
+        }
+        const event: GraffitiCloudEvent = {
+          eventType,
+          uid,
+          eventId: typeof body.eventId === "string" ? body.eventId : undefined,
+          source: "render-api",
+          payload: body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
+            ? (body.payload as Record<string, unknown>)
+            : {},
+          timestamp: Date.now(),
+        };
+        if (!deps.pubSubPublisher) {
+          throw new HttpStatusError(503, "Pub/Sub publisher is not configured.");
+        }
+        const publishResult = await deps.pubSubPublisher.publish(event);
+        sendJson(res, publishResult.published ? 200 : 502, {
+          ok: publishResult.published,
+          ...publishResult,
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/pubsub/events") {
+        const cfg = deps.pubSubPublisher?.getConfig() ?? resolvePubSubConfig();
+        const queryToken = url.searchParams.get("token") ?? undefined;
+        if (!verifyPubSubPushToken(cfg.pushToken, req.headers.authorization, queryToken)) {
+          throw new HttpStatusError(403, "Invalid Pub/Sub push token.");
+        }
+        const envelope = (await readJsonBody(req)) as unknown as PubSubPushEnvelope;
+        const decoded = decodePubSubJson<Record<string, unknown>>(envelope);
+        if (!decoded.ok) {
+          throw new HttpStatusError(400, decoded.error);
+        }
+        if (deps.isConfigured()) {
+          await recordCloudEventAudit(deps.getDb(), `evt_${decoded.messageId}`, {
+            subscription: decoded.subscription,
+            attributes: decoded.attributes,
+            data: decoded.data,
+            messageId: decoded.messageId,
+          });
+        }
+        sendJson(res, 200, { ok: true, messageId: decoded.messageId });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/pubsub/play-rtdn") {
+        const cfg = deps.pubSubPublisher?.getConfig() ?? resolvePubSubConfig();
+        const queryToken = url.searchParams.get("token") ?? undefined;
+        if (!verifyPubSubPushToken(cfg.pushToken, req.headers.authorization, queryToken)) {
+          throw new HttpStatusError(403, "Invalid Pub/Sub push token.");
+        }
+        const envelope = (await readJsonBody(req)) as unknown as PubSubPushEnvelope;
+        const decoded = decodePubSubJson<PlayRtdnNotification>(envelope);
+        if (!decoded.ok) {
+          throw new HttpStatusError(400, decoded.error);
+        }
+        if (deps.isConfigured()) {
+          const outcome = await handlePlayRtdnEvent(deps.getDb(), decoded.data, decoded.messageId);
+          sendJson(res, 200, { ok: true, messageId: decoded.messageId, ...outcome });
+        } else {
+          sendJson(res, 200, { ok: true, messageId: decoded.messageId, persisted: false });
+        }
         return;
       }
 
@@ -249,6 +361,18 @@ export function createAppServer(deps: ServerDeps = createFirebaseDeps()): http.S
           Date.now(),
           deps.handlerConfig
         );
+        if (!result.alreadyProcessed && deps.pubSubPublisher) {
+          deps.pubSubPublisher
+            .publish({
+              eventType: "PLAY_PURCHASE_VERIFIED",
+              uid,
+              eventId: result.eventId,
+              source: "render-api",
+              payload: { skuId: body.skuId, tier: result.wallet.tier, aiCredits: result.wallet.aiCredits },
+              timestamp: Date.now(),
+            })
+            .catch((e) => console.warn("Pub/Sub purchase publish skipped:", e));
+        }
         sendJson(res, 200, result);
         return;
       }
@@ -264,6 +388,18 @@ export function createAppServer(deps: ServerDeps = createFirebaseDeps()): http.S
           Date.now(),
           deps.handlerConfig
         );
+        if (!result.alreadyProcessed && deps.pubSubPublisher) {
+          deps.pubSubPublisher
+            .publish({
+              eventType: "REWARDED_AD_TOKEN_GRANTED",
+              uid,
+              eventId: result.eventId,
+              source: "render-api",
+              payload: { freeTokens: result.wallet.freeTokens, aiCredits: result.wallet.aiCredits },
+              timestamp: Date.now(),
+            })
+            .catch((e) => console.warn("Pub/Sub rewarded publish skipped:", e));
+        }
         sendJson(res, 200, result);
         return;
       }
@@ -279,6 +415,18 @@ export function createAppServer(deps: ServerDeps = createFirebaseDeps()): http.S
           Date.now(),
           deps.handlerConfig
         );
+        if (!result.alreadyProcessed && deps.pubSubPublisher) {
+          deps.pubSubPublisher
+            .publish({
+              eventType: "SPRAY_CAN_TOKEN_CONSUMED",
+              uid,
+              eventId: result.eventId,
+              source: "render-api",
+              payload: { tokenKind: result.tokenKind, aiCredits: result.wallet.aiCredits },
+              timestamp: Date.now(),
+            })
+            .catch((e) => console.warn("Pub/Sub consume publish skipped:", e));
+        }
         sendJson(res, 200, result);
         return;
       }

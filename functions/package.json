@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/src/server.js",
-    "test": "tsc && node --test dist/test/functions.test.js dist/test/server.test.js"
+    "test": "tsc && node --test dist/test/functions.test.js dist/test/server.test.js dist/test/pubsub.test.js"
   },
   "dependencies": {
     "firebase-admin": "^13.2.0",

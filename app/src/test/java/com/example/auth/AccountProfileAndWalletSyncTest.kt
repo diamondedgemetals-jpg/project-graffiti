@@ -10,7 +10,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
-import com.example.ai.NanoBananaService
+import com.example.ai.GeminiCharacterStickerService
 import com.example.billing.GraffitiBillingManager
 import com.example.data.CloudFunctionsTransport
 import com.example.data.CloudProfileStore
@@ -264,8 +264,8 @@ class AccountProfileAndWalletSyncTest {
     }
 
     @Test
-    fun nanoBananaIncludesLiteFallbackModelInValidModels() {
-        assertEquals("gemini-3.1-flash-lite-image", NanoBananaService.MODEL_LITE)
-        assertTrue(NanoBananaService.VALID_MODELS.contains(NanoBananaService.MODEL_LITE))
+    fun characterStickerIncludesLiteFallbackModelInValidModels() {
+        assertEquals("gemini-3.1-flash-lite-image", GeminiCharacterStickerService.MODEL_LITE)
+        assertTrue(GeminiCharacterStickerService.VALID_MODELS.contains(GeminiCharacterStickerService.MODEL_LITE))
     }
 }

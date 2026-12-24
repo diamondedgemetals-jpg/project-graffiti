@@ -779,24 +779,6 @@ fun FreehandDrawingCanvas(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    text = "Nano Banana AI",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFFFDC00)
-                                )
-                            },
-                            leadingIcon = {
-                                Text("🍌", fontSize = 15.sp)
-                            },
-                            onClick = {
-                                showFreehandMenu = false
-                                onSwitchPage?.invoke(AppNavigationPage.NANO_BANANA_AI)
-                            },
-                            modifier = Modifier.testTag("menu_switch_nano_banana")
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
                                     text = "Blackbook ($savedCount)",
                                     fontSize = 13.sp,
                                     color = Color.White

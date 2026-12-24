@@ -1,7 +1,7 @@
 export const FIRESTORE_DATABASE_ID = "ai-studio-android-projectg-4694c7ae-ae6b-4558-ad44-d8565b269ea9";
 export const ANDROID_PACKAGE_NAME = "com.aistudio.graffiti.qpmkrz";
 export const ADMOB_PUBLISHER_ID = "pub-4285355284769713";
-export const MAX_REWARDED_CREDITS_PER_DAY = 3;
+export const MAX_REWARDED_CREDITS_PER_DAY = 1;
 
 export interface SkuCatalogEntry {
   skuId: string;
@@ -19,7 +19,7 @@ export const HARDCODED_PLAY_CATALOG: Record<string, SkuCatalogEntry> = {
     isConsumable: false,
     isLifetime: false,
     tierName: "STREET_KING_ANNUAL",
-    creditsGranted: 45,
+    creditsGranted: 25,
   },
   annual_all_city_legend_999: {
     skuId: "annual_all_city_legend_999",
@@ -27,7 +27,7 @@ export const HARDCODED_PLAY_CATALOG: Record<string, SkuCatalogEntry> = {
     isConsumable: false,
     isLifetime: false,
     tierName: "ALL_CITY_LEGEND_ANNUAL",
-    creditsGranted: 110,
+    creditsGranted: 55,
   },
   lifetime_all_city_legend_2199: {
     skuId: "lifetime_all_city_legend_2199",
@@ -35,8 +35,25 @@ export const HARDCODED_PLAY_CATALOG: Record<string, SkuCatalogEntry> = {
     isConsumable: false,
     isLifetime: true,
     tierName: "ALL_CITY_LEGEND_1999",
-    creditsGranted: 110,
+    creditsGranted: 100,
   },
+  credits_refill_15_299: {
+    skuId: "credits_refill_15_299",
+    productType: "inapp",
+    isConsumable: true,
+    isLifetime: false,
+    tierName: "FREE",
+    creditsGranted: 15,
+  },
+  credits_refill_45_699: {
+    skuId: "credits_refill_45_699",
+    productType: "inapp",
+    isConsumable: true,
+    isLifetime: false,
+    tierName: "FREE",
+    creditsGranted: 45,
+  },
+  // Legacy restore & historical token verification aliases
   credits_refill_50_299: {
     skuId: "credits_refill_50_299",
     productType: "inapp",
@@ -53,14 +70,13 @@ export const HARDCODED_PLAY_CATALOG: Record<string, SkuCatalogEntry> = {
     tierName: "FREE",
     creditsGranted: 180,
   },
-  // Legacy restore aliases
   lifetime_all_city_legend_1999: {
     skuId: "lifetime_all_city_legend_1999",
     productType: "inapp",
     isConsumable: false,
     isLifetime: true,
     tierName: "ALL_CITY_LEGEND_1999",
-    creditsGranted: 110,
+    creditsGranted: 100,
   },
   lifetime_street_king_999: {
     skuId: "lifetime_street_king_999",
@@ -84,7 +100,7 @@ export const HARDCODED_PLAY_CATALOG: Record<string, SkuCatalogEntry> = {
     isConsumable: false,
     isLifetime: true,
     tierName: "PRO_PLUS",
-    creditsGranted: 110,
+    creditsGranted: 100,
   },
 };
 

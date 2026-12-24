@@ -215,7 +215,7 @@ class FreehandLockAndSecurityTest {
             )
 
             // Spend 49 credits -> paidTopUpCredits == 1 -> FLAG_SECURE remains cleared
-            repeat(49) { vm.recordNanoBananaGenerationUsed() }
+            repeat(49) { vm.recordAiGenerationUsed() }
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             assertEquals(1, vm.wallet.value.paidTopUpCredits)
             assertTrue(vm.hasPaidAccess.value)
@@ -225,7 +225,7 @@ class FreehandLockAndSecurityTest {
             )
 
             // Spend last paid top-up credit -> paidTopUpCredits == 0 -> FLAG_SECURE auto-re-engages immediately
-            vm.recordNanoBananaGenerationUsed()
+            vm.recordAiGenerationUsed()
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             assertEquals(0, vm.wallet.value.paidTopUpCredits)
             assertFalse(vm.hasPaidAccess.value)
@@ -279,16 +279,10 @@ class FreehandLockAndSecurityTest {
             vm.saveToBlackbook("FreeTokenTest") { ok, _ -> blackbookOk = ok }
             assertEquals(false, blackbookOk)
 
-            val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
-            var aiSaveOk: Boolean? = null
-            vm.saveNanoBananaToGallery(context, bmp) { ok, _ -> aiSaveOk = ok }
-            assertEquals(false, aiSaveOk)
-
             // Share methods must not launch chooser when !hasPaidAccess
             val shadowAct = Shadows.shadowOf(activity)
             vm.shareGraffiti(activity)
             vm.sharePdf(activity)
-            vm.shareNanoBananaArtwork(activity, bmp, "test")
             vm.shareSavedItem(activity, SavedGraffiti(id = 1L, title = "T", text = "T", fillColorIndex = 0, isGradient = false, gradientColorIndex = 0, outlineColorIndex = 0, wallIndex = 0, lean = false, splats = false, drips = false, highlights = false, fontStyleName = "SISTER_SPRAY", outlineThickness = 10f, shadowDepth = 10f, splatSeed = 1, splatDensity = 1))
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             assertEquals(null, shadowAct.peekNextStartedActivity())

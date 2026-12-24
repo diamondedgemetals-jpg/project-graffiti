@@ -53,8 +53,8 @@ class RenderBackendClientTest {
         assertEquals("https://project-graffiti-api-qolg.onrender.com", BuildConfig.RENDER_API_BASE_URL)
         assertEquals("https://project-graffiti-api-qolg.onrender.com", RenderBackendClient.resolveBaseUrl())
         assertTrue(RenderBackendClient.isConfigured())
-        assertEquals(10946, BuildConfig.VERSION_CODE)
-        assertEquals("3.18.21", BuildConfig.VERSION_NAME)
+        assertEquals(10947, BuildConfig.VERSION_CODE)
+        assertEquals("3.18.22", BuildConfig.VERSION_NAME)
         assertEquals("/api/verify-play-purchase", RenderBackendClient.resolveEndpointPath("verifyPlayPurchase"))
         assertEquals("/api/record-rewarded-ad-token", RenderBackendClient.resolveEndpointPath("recordRewardedAdToken"))
         assertEquals("/api/consume-spray-can-token", RenderBackendClient.resolveEndpointPath("consumeSprayCanToken"))
@@ -208,7 +208,7 @@ class RenderBackendClientTest {
         val afterConsume = UserAccountRepository.syncTokenConsumptionToCloud(
             uid = "uid-render-2",
             eventId = "evt-consume-1",
-            source = "nano_banana_ai"
+            source = "gemini_ai"
         ).getOrThrow()
 
         assertEquals(0, afterConsume?.freeTokens)

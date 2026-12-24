@@ -5,8 +5,8 @@ import android.net.Uri
 import com.example.data.GraffitiDatabase
 import com.example.data.SavedGraffiti
 import com.example.model.AppNavigationPage
-import com.example.model.NanoBananaPresets
-import com.example.model.NanoBananaStyle
+import com.example.model.WildstylePresets
+import com.example.model.WildstyleTemplate
 import com.google.android.engage.common.datamodel.AccountProfile
 import com.google.android.engage.common.datamodel.ContinuationCluster
 import com.google.android.engage.common.datamodel.FeaturedCluster
@@ -48,14 +48,14 @@ class ClusterRequestFactory(private val context: Context) {
             .build()
     }
 
-    fun getRecommendationsData(): List<NanoBananaStyle> = NanoBananaPresets.STYLES.take(6)
+    fun getRecommendationsData(): List<WildstyleTemplate> = WildstylePresets.TEMPLATES.take(6)
 
     fun getFeaturedWorkspaces(): List<AppNavigationPage> = AppNavigationPage.entries
 
-    fun getFeaturedData(): List<NanoBananaStyle> = NanoBananaPresets.STYLES.take(3)
+    fun getFeaturedData(): List<WildstyleTemplate> = WildstylePresets.TEMPLATES.take(3)
 
     fun constructRecommendationClustersRequest(
-        items: List<NanoBananaStyle> = getRecommendationsData()
+        items: List<WildstyleTemplate> = getRecommendationsData()
     ): PublishRecommendationClustersRequest {
         val cluster = RecommendationCluster.Builder()
             .setTitle("Recommended Graffiti Styles")
@@ -73,7 +73,7 @@ class ClusterRequestFactory(private val context: Context) {
 
     fun constructFeaturedClusterRequest(
         workspaces: List<AppNavigationPage> = getFeaturedWorkspaces(),
-        presets: List<NanoBananaStyle> = getFeaturedData()
+        presets: List<WildstyleTemplate> = getFeaturedData()
     ): PublishFeaturedClusterRequest {
         val featuredCluster = FeaturedCluster.Builder()
         for (page in workspaces) {

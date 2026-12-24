@@ -170,7 +170,7 @@ fun ProSubscriptionDialog(
                                 text = if (wallet.hasPaidAccess) {
                                     "VIP Active • ${wallet.aiCredits} AI Credits"
                                 } else {
-                                    "Unlock AI murals, saving, printing & screenshots"
+                                    "Unlock Gemini AI design & character stickers, saving, printing & screenshots"
                                 },
                                 fontSize = 11.sp,
                                 color = Color(0xFFCBD5E1)
@@ -204,7 +204,7 @@ fun ProSubscriptionDialog(
                         modifier = Modifier.weight(1f)
                     )
                     PaywallTabChip(
-                        label = "🍌 REFILLS (${wallet.aiCredits})",
+                        label = "🎨 REFILLS (${wallet.aiCredits})",
                         selected = selectedTab == PaywallTab.REFILL,
                         onClick = { selectedTab = PaywallTab.REFILL },
                         modifier = Modifier.weight(1f)
@@ -440,7 +440,7 @@ fun ProSubscriptionDialog(
                                 priceLabel = "$lifetimeLegendPrice once",
                                 accentColor = Color(0xFFFFDC00),
                                 features = listOf(
-                                    "+100 Nano Banana 2.1 AI Paint Credits",
+                                    "+100 AI Paint Credits",
                                     "100% Ad-Free + Blueprint Mixer + Commercial Rights",
                                     "HD Save, Clear Sticker, 6-Up A4 PDF & Blackbook",
                                     "Lifts screenshot block + BYOK Unlimited Mode"
@@ -466,7 +466,7 @@ fun ProSubscriptionDialog(
                                 priceLabel = "$annualLegendPrice/yr",
                                 accentColor = Color(0xFF00DCFF),
                                 features = listOf(
-                                    "+55 Nano Banana 2.1 AI Paint Credits/yr",
+                                    "+55 AI Paint Credits/yr",
                                     "100% Ad-Free + Blueprint Mixer + Commercial Rights",
                                     "HD Save, Clear Sticker, 6-Up A4 PDF & Blackbook",
                                     "Lifts screenshot block + BYOK Unlimited Mode"
@@ -492,7 +492,7 @@ fun ProSubscriptionDialog(
                                 priceLabel = "$annualKingPrice/yr",
                                 accentColor = Color(0xFFFF50B4),
                                 features = listOf(
-                                    "+25 Nano Banana 2.1 AI Paint Credits/yr",
+                                    "+25 AI Paint Credits/yr",
                                     "100% Ad-Free + All Pro Spray Caps, Fonts, Mascots & Walls",
                                     "HD Save, Clear Sticker, 6-Up A4 PDF & Blackbook",
                                     "Lifts screenshot block + BYOK Unlimited Mode"
@@ -513,7 +513,7 @@ fun ProSubscriptionDialog(
 
                         PaywallTab.REFILL -> {
                             Text(
-                                text = "Top up Nano Banana 2.1 AI Paint Credits anytime. Any Spray Can pack also removes all ads, unlocks saving, exporting, printing, and lifts screenshot restrictions.",
+                                text = "Top up AI Paint Credits anytime. Any Spray Can pack also removes all ads, unlocks saving, exporting, printing, and lifts screenshot restrictions.",
                                 fontSize = 11.5.sp,
                                 color = Color(0xFFCBD5E1),
                                 lineHeight = 16.sp
@@ -527,7 +527,7 @@ fun ProSubscriptionDialog(
                                 priceLabel = refill45Price,
                                 accentColor = Color(0xFF00DCFF),
                                 features = listOf(
-                                    "+45 Instant Nano Banana 2.1 AI Credits",
+                                    "+45 Instant AI Paint Credits",
                                     "Credits never expire + removes ads, unlocks save & screenshots"
                                 ),
                                 buttonText = if (isPurchasing) "OPENING PLAY..." else "BUY +45 CANS ($refill45Price)",
@@ -547,7 +547,7 @@ fun ProSubscriptionDialog(
                                 priceLabel = refill15Price,
                                 accentColor = Color(0xFFFFDC00),
                                 features = listOf(
-                                    "+15 Instant Nano Banana 2.1 AI Credits",
+                                    "+15 Instant AI Paint Credits",
                                     "Credits never expire + removes ads, unlocks save & screenshots"
                                 ),
                                 buttonText = if (isPurchasing) "OPENING PLAY..." else "BUY +15 CANS ($refill15Price)",
@@ -594,7 +594,7 @@ fun ProSubscriptionDialog(
                                                 )
                                             }
                                             Text(
-                                                text = "+1 Nano Banana 2.1 Spray Can Token",
+                                                text = "+1 AI Paint Can Token",
                                                 fontSize = 11.sp,
                                                 color = Color(0xFFC7D2FE)
                                             )
@@ -616,7 +616,7 @@ fun ProSubscriptionDialog(
                                                 .testTag("btn_watch_rewarded_ad")
                                         ) {
                                             Text(
-                                                text = "FREE +1 🍌",
+                                                text = "FREE +1 AI",
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.Black
                                             )
@@ -628,7 +628,7 @@ fun ProSubscriptionDialog(
 
                         PaywallTab.BYOK -> {
                             Text(
-                                text = "Active Annual Plan ($annualKingPrice/yr or $annualLegendPrice/yr) and All-City Legend Lifetime Pass ($lifetimeLegendPrice) holders can connect a personal Google AI Studio API key for Unlimited Nano Banana 2.1 generations without spending app credits.",
+                                text = "Active Annual Plan ($annualKingPrice/yr or $annualLegendPrice/yr) and All-City Legend Lifetime Pass ($lifetimeLegendPrice) holders can connect a personal Google AI Studio API key for Unlimited Gemini AI generations without spending app credits.",
                                 fontSize = 11.5.sp,
                                 color = Color(0xFFCBD5E1),
                                 lineHeight = 16.sp

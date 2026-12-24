@@ -158,7 +158,7 @@ object EntitlementIntegrityVerifier {
         val freeTokens = prefs.getInt("wallet_free_tokens", 0)
         val paidTopUpCredits = prefs.getInt("wallet_paid_topup_credits", 0)
         val aiCredits = prefs.getInt("wallet_ai_credits", UserWalletState.DEFAULT_STARTER_CREDITS)
-        val totalGen = prefs.getInt("wallet_total_generations_used", prefs.getInt("nano_banana_generations_used", 0))
+        val totalGen = prefs.getInt("wallet_total_generations_used", 0)
         val customKey = prefs.getString("wallet_custom_gemini_key", "") ?: ""
         val historyStr = prefs.getString("wallet_purchased_history", "") ?: ""
         val historyList = if (historyStr.isNotEmpty()) historyStr.split(",").filter { it.isNotEmpty() } else emptyList()

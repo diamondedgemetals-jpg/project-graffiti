@@ -13,8 +13,20 @@ Shared TypeScript backend handling Google Play purchase verification, rewarded-a
 | `FIRESTORE_DATABASE_ID` | String | `ai-studio-android-projectg-4694c7ae-ae6b-4558-ad44-d8565b269ea9` | Named Firestore database ID |
 | `ANDROID_PACKAGE_NAME` | String | `com.aistudio.graffiti.qpmkrz` | Expected Android package name for Play verification |
 | `ADMOB_PUBLISHER_ID` | String | `pub-4285355284769713` | Authorized AdMob publisher ID |
-| `MAX_REWARDED_CREDITS_PER_DAY` | Integer | `3` | Daily cap for free rewarded-ad tokens per user (UTC day) |
+| `MAX_REWARDED_CREDITS_PER_DAY` | Integer | `1` | Daily cap for free rewarded-ad tokens per user (UTC day) |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | Secret (Render only) | *(unset)* | Raw or base64-encoded Firebase service account JSON for Render |
+| `GCP_PROJECT_ID` | String | `project-graffiti-c3b6d` | Google Cloud project owning the Pub/Sub topics |
+| `PUBSUB_CLOUD_EVENTS_TOPIC` | String | `graffiti-cloud-events` | Pub/Sub topic for billing, token, account, and Blackbook cloud events |
+| `PUBSUB_PLAY_RTDN_TOPIC` | String | `graffiti-play-rtdn` | Pub/Sub topic for Google Play Real-Time Developer Notifications (RTDN) |
+| `PUBSUB_DLQ_TOPIC` | String | `graffiti-cloud-events-dlq` | Dead-letter topic after 5 failed push delivery attempts |
+| `PUBSUB_PUSH_TOKEN` | Secret (optional) | *(unset)* | Shared token verified on `/api/pubsub/events` and `/api/pubsub/play-rtdn` |
+
+## Pub/Sub Endpoints & Topics
+- `GET /api/pubsub/status` — reports configured GCP project and Pub/Sub topic names.
+- `POST /api/pubsub/publish` — Firebase Bearer-authenticated endpoint to publish structured events to `graffiti-cloud-events`.
+- `POST /api/pubsub/events` — push subscription handler (`graffiti-cloud-events-render-sub`) persisting event audits to `cloud_events/{id}`.
+- `POST /api/pubsub/play-rtdn` — push subscription handler (`graffiti-play-rtdn-render-sub`) decoding Google Play RTDN notifications.
+- Cloud Functions v2 triggers: `onGraffitiCloudEvent` and `onPlayRtdnEvent`.
 
 ## Commands
 

@@ -111,7 +111,7 @@ class SubscriptionAndLimitsTest {
     @Test
     fun testSubscriptionTierConstants() {
         assertEquals(3, SubscriptionTier.PACKOUT_PRO_MAX_BLACKBOOK_ITEMS)
-        assertEquals(5, SubscriptionTier.PACKOUT_PRO_MAX_NANO_BANANA_GENERATIONS)
+        assertEquals(5, SubscriptionTier.PACKOUT_PRO_MAX_AI_GENERATIONS)
     }
 
     @Test
@@ -310,69 +310,69 @@ class SubscriptionAndLimitsTest {
     }
 
     // =========================================================================
-    // 5. Nano Banana AI Quota Tests
+    // 5. AI Quota Tests
     // =========================================================================
 
     @Test
-    fun testNanoBananaQuotaOnFreeTier() {
+    fun testAiQuotaOnFreeTier() {
         viewModel.setSubscriptionTier(SubscriptionTier.FREE)
-        viewModel.resetNanoBananaGenerationsUsed()
+        viewModel.resetAiGenerationsUsed()
 
-        assertFalse("Free tier cannot generate Nano Banana AI art", viewModel.canGenerateNanoBanana())
+        assertFalse("Free tier cannot generate AI art", viewModel.canGenerateAi())
     }
 
     @Test
-    fun testNanoBananaQuotaOnPackoutPro() {
+    fun testAiQuotaOnPackoutPro() {
         viewModel.setSubscriptionTier(SubscriptionTier.PACKOUT_PRO)
 
         // 0..4 used: Allowed
-        viewModel.setNanoBananaGenerationsUsed(0)
-        assertTrue(viewModel.canGenerateNanoBanana())
+        viewModel.setAiGenerationsUsed(0)
+        assertTrue(viewModel.canGenerateAi())
 
-        viewModel.setNanoBananaGenerationsUsed(2)
-        assertTrue(viewModel.canGenerateNanoBanana())
+        viewModel.setAiGenerationsUsed(2)
+        assertTrue(viewModel.canGenerateAi())
 
-        viewModel.setNanoBananaGenerationsUsed(4)
-        assertTrue(viewModel.canGenerateNanoBanana())
+        viewModel.setAiGenerationsUsed(4)
+        assertTrue(viewModel.canGenerateAi())
 
         // 5 used: BLOCKED
-        viewModel.setNanoBananaGenerationsUsed(5)
-        assertFalse("5 generations must block Packout Pro", viewModel.canGenerateNanoBanana())
+        viewModel.setAiGenerationsUsed(5)
+        assertFalse("5 generations must block Packout Pro", viewModel.canGenerateAi())
 
         // 6 used: BLOCKED
-        viewModel.setNanoBananaGenerationsUsed(6)
-        assertFalse(viewModel.canGenerateNanoBanana())
+        viewModel.setAiGenerationsUsed(6)
+        assertFalse(viewModel.canGenerateAi())
     }
 
     @Test
-    fun testNanoBananaQuotaOnProPlus() {
+    fun testAiQuotaOnProPlus() {
         viewModel.setSubscriptionTier(SubscriptionTier.PRO_PLUS)
 
         // Unlimited regardless of count
-        viewModel.setNanoBananaGenerationsUsed(0)
-        assertTrue(viewModel.canGenerateNanoBanana())
+        viewModel.setAiGenerationsUsed(0)
+        assertTrue(viewModel.canGenerateAi())
 
-        viewModel.setNanoBananaGenerationsUsed(5)
-        assertTrue(viewModel.canGenerateNanoBanana())
+        viewModel.setAiGenerationsUsed(5)
+        assertTrue(viewModel.canGenerateAi())
 
-        viewModel.setNanoBananaGenerationsUsed(100)
-        assertTrue("Pro Plus must have unlimited Nano Banana generations", viewModel.canGenerateNanoBanana())
+        viewModel.setAiGenerationsUsed(100)
+        assertTrue("Pro Plus must have unlimited AI generations", viewModel.canGenerateAi())
     }
 
     @Test
-    fun testNanoBananaGenerationsCounterPersistence() {
-        viewModel.resetNanoBananaGenerationsUsed()
-        assertEquals(0, viewModel.nanoBananaGenerationsUsed.value)
+    fun testAiGenerationsCounterPersistence() {
+        viewModel.resetAiGenerationsUsed()
+        assertEquals(0, viewModel.aiGenerationsUsed.value)
 
-        viewModel.recordNanoBananaGenerationUsed()
-        assertEquals(1, viewModel.nanoBananaGenerationsUsed.value)
+        viewModel.recordAiGenerationUsed()
+        assertEquals(1, viewModel.aiGenerationsUsed.value)
 
-        viewModel.recordNanoBananaGenerationUsed()
-        assertEquals(2, viewModel.nanoBananaGenerationsUsed.value)
+        viewModel.recordAiGenerationUsed()
+        assertEquals(2, viewModel.aiGenerationsUsed.value)
 
         // Recreate ViewModel and verify loaded from SharedPreferences
         val newVm = GraffitiViewModel(repository, context, null)
-        assertEquals(2, newVm.nanoBananaGenerationsUsed.value)
+        assertEquals(2, newVm.aiGenerationsUsed.value)
     }
 
     // =========================================================================

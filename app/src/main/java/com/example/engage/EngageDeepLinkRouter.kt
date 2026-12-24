@@ -39,13 +39,8 @@ object EngageDeepLinkRouter {
                 val tagText = uri.getQueryParameter("tag")?.trim()?.takeIf { it.isNotEmpty() }
                 val targetPage = when (rawPage) {
                     "freehand", "freehand_canvas" -> AppNavigationPage.FREEHAND_CANVAS
-                    "wildstyle", "wildstyle_studio" -> AppNavigationPage.WILDSTYLE_STUDIO
-                    "nano_banana", "nano_banana_ai" -> AppNavigationPage.NANO_BANANA_AI
-                    else -> if (tagText != null) {
-                        AppNavigationPage.WILDSTYLE_STUDIO
-                    } else {
-                        AppNavigationPage.NANO_BANANA_AI
-                    }
+                    "wildstyle", "wildstyle_studio", "" -> AppNavigationPage.WILDSTYLE_STUDIO
+                    else -> return null
                 }
                 EngageDeepLinkRoute.StudioPage(page = targetPage, tagText = tagText)
             }

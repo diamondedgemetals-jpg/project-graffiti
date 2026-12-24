@@ -677,7 +677,7 @@ object UserAccountRepository {
     suspend fun syncTokenConsumptionToCloud(
         uid: String?,
         eventId: String,
-        source: String = "nano_banana_ai"
+        source: String = "gemini_ai"
     ): Result<CloudWalletSnapshot?> = withContext(Dispatchers.IO) {
         val cleanUid = uid?.trim().orEmpty()
         if (cleanUid.isEmpty()) return@withContext Result.success(null)

@@ -13,7 +13,7 @@ import com.example.model.PlayStoreSkus
 import com.example.model.SubscriptionTier
 import com.example.model.UserWalletState
 import com.example.model.applySkuPurchase
-import com.example.model.canSynthesizeNanoBanana
+import com.example.model.canGenerateAi
 import com.example.model.deductOneAiCredit
 import com.example.model.grantRewardedCredit
 import kotlinx.coroutines.runBlocking
@@ -91,7 +91,7 @@ class HardenedBillingAndMonitoringTest {
         var wallet = UserWalletState()
         assertFalse(wallet.hasActivePaidAccess)
         assertFalse(wallet.isAdFree)
-        assertFalse(canSynthesizeNanoBanana(wallet).allowed)
+        assertFalse(canGenerateAi(wallet).allowed)
 
         // Granting 1 rewarded-ad free token allows AI synthesis, NEVER unlocks paid access or removes ads
         wallet = grantRewardedCredit(wallet, 1)
@@ -100,7 +100,7 @@ class HardenedBillingAndMonitoringTest {
         assertEquals(1, wallet.aiCredits)
         assertFalse(wallet.hasActivePaidAccess)
         assertFalse(wallet.isAdFree)
-        assertTrue(canSynthesizeNanoBanana(wallet).allowed)
+        assertTrue(canGenerateAi(wallet).allowed)
 
         // Buying a 50-pack sets paidTopUpCredits = 50, hasActivePaidAccess = true, isAdFree = true
         wallet = applySkuPurchase(wallet, PlayStoreSkus.REFILL_50.skuId)

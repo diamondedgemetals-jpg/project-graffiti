@@ -14,7 +14,6 @@ import com.example.model.GraffitiConfig
 import com.example.model.SubscriptionTier
 import com.example.model.UserWalletState
 import com.example.ui.GraffitiViewModel
-import com.example.ui.NanoBananaUiState
 import com.example.ui.TestGraffitiDao
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -77,7 +76,7 @@ class AiFixAcceptanceTest {
     @After
     fun tearDown() {
         GraffitiRenderer.customBackgroundBitmap = null
-        NanoBananaService.lastGenerationWasRealAi = false
+        GeminiCharacterStickerService.lastGenerationWasRealAi = false
         GeminiGraffitiService.lastCallWasRealAi = false
         File(context.filesDir, "ai_blackbook").deleteRecursively()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -116,46 +115,7 @@ class AiFixAcceptanceTest {
     }
 
     // =========================================================================
-    // Acceptance Point 1: NanoBananaService.buildStreetArtPrompt
-    // =========================================================================
-
-    @Test
-    fun buildStreetArtPrompt_combinesTextStyleCharacterAndWallFraming() {
-        val prompt = NanoBananaService.buildStreetArtPrompt(
-            userText = "NEON KING",
-            styleName = "NYC B-Boy Burner",
-            stylePrompt = "Wildstyle chrome arrows on subway tile",
-            characterName = "SPRAY_CAN"
-        )
-        assertTrue(prompt.contains("NEON KING"))
-        assertTrue(prompt.contains("NYC B-Boy Burner"))
-        assertTrue(prompt.contains("Wildstyle chrome arrows on subway tile"))
-        assertTrue(prompt.contains("SPRAY_CAN"))
-        assertTrue(prompt.contains("street graffiti piece", ignoreCase = true))
-        assertTrue(prompt.contains("wall", ignoreCase = true))
-        assertTrue(prompt.contains("high detail", ignoreCase = true))
-    }
-
-    @Test
-    fun buildStreetArtPrompt_deduplicatesWhenUserTextEqualsStylePromptAndOmitsNoneCharacter() {
-        val stylePrompt = "Brooklyn throwie chrome bubble piece"
-        val dedupPrompt = NanoBananaService.buildStreetArtPrompt(
-            userText = "  $stylePrompt  ",
-            styleName = "Brooklyn King",
-            stylePrompt = stylePrompt,
-            characterName = "NONE"
-        )
-        val occurrences = Regex(Regex.escape(stylePrompt)).findAll(dedupPrompt).count()
-        assertEquals("Style prompt should not be duplicated when userText == stylePrompt", 1, occurrences)
-        assertFalse("NONE character should be omitted", dedupPrompt.contains("NONE"))
-        assertTrue(dedupPrompt.contains("street graffiti piece", ignoreCase = true))
-        assertTrue(dedupPrompt.contains("wall", ignoreCase = true))
-
-        assertEquals("", NanoBananaService.buildStreetArtPrompt("   ", null, "  ", "NONE"))
-    }
-
-    // =========================================================================
-    // Acceptance Point 2: Response parsers (Firebase AI + BYOK REST)
+    // Acceptance Point 1: Response parsers (Firebase AI + BYOK REST)
     // =========================================================================
 
     private fun makeCandidate(parts: List<Part>, finishReason: FinishReason?): Candidate {
@@ -181,7 +141,7 @@ class AiFixAcceptanceTest {
             promptFeedback = null,
             usageMetadata = null
         )
-        val noImageRes = NanoBananaService.extractBitmapOrFailure(noImageResponse)
+        val noImageRes = GeminiCharacterStickerService.extractBitmapOrFailure(noImageResponse)
         assertTrue(noImageRes.isFailure)
         val noImageEx = noImageRes.exceptionOrNull() as AiServiceException
         assertEquals("NO_IMAGE", noImageEx.errorCode)
@@ -193,7 +153,7 @@ class AiFixAcceptanceTest {
             promptFeedback = null,
             usageMetadata = null
         )
-        val textOnlyRes = NanoBananaService.extractBitmapOrFailure(textOnlyResponse)
+        val textOnlyRes = GeminiCharacterStickerService.extractBitmapOrFailure(textOnlyResponse)
         assertTrue(textOnlyRes.isFailure)
         assertEquals("NO_IMAGE_PART", (textOnlyRes.exceptionOrNull() as AiServiceException).errorCode)
 
@@ -203,7 +163,7 @@ class AiFixAcceptanceTest {
             promptFeedback = null,
             usageMetadata = null
         )
-        val thoughtRes = NanoBananaService.extractBitmapOrFailure(thoughtOnlyResponse)
+        val thoughtRes = GeminiCharacterStickerService.extractBitmapOrFailure(thoughtOnlyResponse)
         assertTrue(thoughtRes.isFailure)
 
         // 4. Valid InlineDataPart -> Result.success(Bitmap)
@@ -212,7 +172,7 @@ class AiFixAcceptanceTest {
             promptFeedback = null,
             usageMetadata = null
         )
-        val inlineRes = NanoBananaService.extractBitmapOrFailure(inlineResponse)
+        val inlineRes = GeminiCharacterStickerService.extractBitmapOrFailure(inlineResponse)
         assertTrue(inlineRes.isSuccess)
         assertEquals(20, inlineRes.getOrThrow().width)
         assertEquals(14, inlineRes.getOrThrow().height)
@@ -224,7 +184,7 @@ class AiFixAcceptanceTest {
             promptFeedback = null,
             usageMetadata = null
         )
-        val imagePartRes = NanoBananaService.extractBitmapOrFailure(imagePartResponse)
+        val imagePartRes = GeminiCharacterStickerService.extractBitmapOrFailure(imagePartResponse)
         assertTrue(imagePartRes.isSuccess)
         assertEquals(10, imagePartRes.getOrThrow().width)
     }
@@ -235,7 +195,7 @@ class AiFixAcceptanceTest {
 
         // 1. promptFeedback.blockReason with no candidates
         val blockedJson = """{"promptFeedback":{"blockReason":"SAFETY"}}"""
-        val blockedRes = NanoBananaService.parseRestImageResponse(blockedJson)
+        val blockedRes = GeminiCharacterStickerService.parseRestImageResponse(blockedJson)
         assertTrue(blockedRes.isFailure)
         val blockedEx = blockedRes.exceptionOrNull() as AiServiceException
         assertEquals("SAFETY", blockedEx.errorCode)
@@ -243,32 +203,32 @@ class AiFixAcceptanceTest {
 
         // 2. finishReason = "NO_IMAGE"
         val noImageJson = """{"candidates":[{"finishReason":"NO_IMAGE","content":{"parts":[{"text":"blocked"}]}}]}"""
-        val noImageRes = NanoBananaService.parseRestImageResponse(noImageJson)
+        val noImageRes = GeminiCharacterStickerService.parseRestImageResponse(noImageJson)
         assertTrue(noImageRes.isFailure)
         assertEquals("NO_IMAGE", (noImageRes.exceptionOrNull() as AiServiceException).errorCode)
 
         // 3. Missing image part (text only)
         val missingPartJson = """{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"hello"}]}}]}"""
-        val missingRes = NanoBananaService.parseRestImageResponse(missingPartJson)
+        val missingRes = GeminiCharacterStickerService.parseRestImageResponse(missingPartJson)
         assertTrue(missingRes.isFailure)
         assertEquals("NO_IMAGE_PART", (missingRes.exceptionOrNull() as AiServiceException).errorCode)
 
         // 4. Valid snake_case inline_data
         val validSnakeJson = """{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"ok"},{"inline_data":{"mime_type":"image/png","data":"$b64"}}]}}]}"""
-        val validSnakeRes = NanoBananaService.parseRestImageResponse(validSnakeJson)
+        val validSnakeRes = GeminiCharacterStickerService.parseRestImageResponse(validSnakeJson)
         assertTrue(validSnakeRes.isSuccess)
         assertEquals(24, validSnakeRes.getOrThrow().width)
         assertEquals(18, validSnakeRes.getOrThrow().height)
 
         // 5. Valid camelCase inlineData
         val validCamelJson = """{"candidates":[{"finishReason":"STOP","content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"$b64"}}]}}]}"""
-        val validCamelRes = NanoBananaService.parseRestImageResponse(validCamelJson)
+        val validCamelRes = GeminiCharacterStickerService.parseRestImageResponse(validCamelJson)
         assertTrue(validCamelRes.isSuccess)
         assertEquals(24, validCamelRes.getOrThrow().width)
     }
 
     // =========================================================================
-    // Acceptance Point 3: Paid AI failures in GraffitiViewModel never deduct credits
+    // Acceptance Point 2: Paid AI failures in GraffitiViewModel never deduct credits
     // =========================================================================
 
     @Test
@@ -279,20 +239,7 @@ class AiFixAcceptanceTest {
         // Force offline/unavailable Firebase AI state deterministically so tests do not hit live network
         FirebaseApp.clearInstancesForTest()
         try {
-            // 1. generateNanoBananaArt
-            vm.generateNanoBananaArt("NEON KING", styleName = "NYC", stylePrompt = "Subway mural", characterName = "SPRAY_CAN")
-            waitUntil { vm.nanoBananaUiState.value is NanoBananaUiState.Error && !vm.isAiBusy.value }
-            assertEquals(NanoBananaUiState.Error(AI_UNAVAILABLE_MESSAGE), vm.nanoBananaUiState.value)
-            assertEquals(5, vm.wallet.value.aiCredits)
-
-            // 2. editNanoBananaArt
-            val baseBmp = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
-            vm.editNanoBananaArt(baseBmp, "Add gold crown and drips")
-            waitUntil { vm.nanoBananaUiState.value is NanoBananaUiState.Error && !vm.isAiBusy.value }
-            assertEquals(NanoBananaUiState.Error(AI_UNAVAILABLE_MESSAGE), vm.nanoBananaUiState.value)
-            assertEquals(5, vm.wallet.value.aiCredits)
-
-            // 3. generateCustomCharacterSticker
+            // 1. generateCustomCharacterSticker
             var charDone = false
             var charOk = true
             var charMsg = ""
@@ -304,10 +251,9 @@ class AiFixAcceptanceTest {
             waitUntil { charDone }
             assertFalse(charOk)
             assertEquals(AI_UNAVAILABLE_MESSAGE, charMsg)
-            assertEquals(NanoBananaUiState.Error(AI_UNAVAILABLE_MESSAGE), vm.nanoBananaUiState.value)
             assertEquals(5, vm.wallet.value.aiCredits)
 
-            // 4. generateGeminiDesignWithCap
+            // 2. generateGeminiDesignWithCap
             var designDone = false
             var designOut: GeminiGraffitiDesign? = GeminiGraffitiService.generateHeuristicDesign("seed", GraffitiConfig())
             var designErr = ""
@@ -320,7 +266,7 @@ class AiFixAcceptanceTest {
             assertEquals(AI_UNAVAILABLE_MESSAGE, designErr)
             assertEquals(5, vm.wallet.value.aiCredits)
 
-            // 5. suggestGeminiTagsWithCap
+            // 3. suggestGeminiTagsWithCap
             var tagsDone = false
             var tagsOut: List<String> = listOf("DUMMY")
             var tagsErr = ""
@@ -339,84 +285,59 @@ class AiFixAcceptanceTest {
     }
 
     // =========================================================================
-    // Acceptance Point 4: Blackbook save/load/delete for Nano Banana images
+    // Acceptance Point 3: Blackbook save/load/delete & legacy AI image sanitization
     // =========================================================================
 
     @Test
-    fun blackbookSaveLoadDelete_persistsAndRestoresNanoBananaBitmapAndHandlesMissingFiles() = runBlocking {
+    fun blackbookSaveLoadDelete_persistsAndRestoresPiecesAndCleansUpLegacyAiFiles() = runBlocking {
         // Verify path-traversal sanitization on SavedGraffiti.extractAiImageFileName()
-        val traversalItem = SavedGraffiti.forNanoBananaAi(
-            title = "Traversal",
-            prompt = "Prompt",
-            imageFileName = "../../etc/passwd"
+        val traversalItem = SavedGraffiti.fromConfig("Traversal", GraffitiConfig(text = "Prompt")).copy(
+            extraConfigJson = """{"${SavedGraffiti.EXTRA_KEY_AI_IMAGE_FILE_NAME}":"../../etc/passwd"}"""
         )
         assertEquals("passwd", traversalItem.extractAiImageFileName())
         assertNull(traversalItem.copy(extraConfigJson = "").extractAiImageFileName())
         assertNull(traversalItem.copy(extraConfigJson = "{bad-json").extractAiImageFileName())
 
         val vm = createPaidViewModel(credits = 3)
-        val sourceBmp = Bitmap.createBitmap(48, 36, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(AndroidColor.MAGENTA)
-        }
 
-        // 1. Save Nano Banana bitmap to Blackbook
-        var saveDone = false
-        var saveOk = false
-        vm.saveNanoBananaToBlackbook(sourceBmp, "Neon Alley Piece") { ok, _ ->
-            saveOk = ok
-            saveDone = true
-        }
-        waitUntil { saveDone }
-        assertTrue("saveNanoBananaToBlackbook must succeed for paid user", saveOk)
+        // 1. Seed a legacy saved AI artwork PNG on disk + DB row and verify load/delete cleanup
+        val legacyDir = File(context.filesDir, "ai_blackbook").apply { mkdirs() }
+        val legacyFile = File(legacyDir, "legacy_ai_art.png")
+        legacyFile.writeBytes(encodeSamplePngBytes(48, 36))
+        val legacyId = dao.insertGraffiti(
+            SavedGraffiti.fromConfig("Legacy AI Piece", GraffitiConfig(text = "LEGACY")).copy(
+                extraConfigJson = """{"${SavedGraffiti.EXTRA_KEY_AI_IMAGE_FILE_NAME}":"legacy_ai_art.png"}"""
+            )
+        )
+        waitUntil { vm.savedCreations.value.any { it.id == legacyId } }
+        val legacyItem = vm.savedCreations.value.first { it.id == legacyId }
 
-        val savedList = dao.getAllSaved().first()
-        assertEquals(1, savedList.size)
-        val aiItem = savedList.first()
-        assertEquals(SavedGraffiti.FONT_STYLE_NANO_BANANA_AI, aiItem.fontStyleName)
-        val fileName = aiItem.extractAiImageFileName()
-        assertNotNull(fileName)
-
-        val storedFile = File(File(context.filesDir, "ai_blackbook"), fileName!!)
-        assertTrue("Saved PNG file must exist on disk", storedFile.exists())
-
-        // 2. Load Nano Banana item -> restores Success state and customWallBitmap
-        vm.resetNanoBananaState()
         vm.clearCustomWallBitmap()
-        vm.loadSaved(aiItem)
-        waitUntil { vm.nanoBananaUiState.value is NanoBananaUiState.Success }
+        vm.loadSaved(legacyItem)
+        waitUntil { vm.customWallBitmap.value != null }
+        assertEquals(48, vm.customWallBitmap.value!!.width)
+        assertEquals(36, vm.customWallBitmap.value!!.height)
 
-        val successState = vm.nanoBananaUiState.value as NanoBananaUiState.Success
-        assertEquals(48, successState.bitmap.width)
-        assertEquals(36, successState.bitmap.height)
-        assertEquals(aiItem.text, successState.prompt)
-        assertNotNull("customWallBitmap must be populated after loading AI piece", vm.customWallBitmap.value)
-
-        // 3. Loading a regular Blackbook piece clears customWallBitmap
+        // 2. Loading a regular Blackbook piece clears customWallBitmap
         val regularItem = SavedGraffiti.fromConfig("Regular Piece", GraffitiConfig(text = "TAG"))
         vm.loadSaved(regularItem)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertNull("customWallBitmap must be cleared when loading a regular piece", vm.customWallBitmap.value)
         assertEquals("TAG", vm.config.value.text)
 
-        // 4. Missing PNG file -> graceful Error state, no crash
-        assertTrue(storedFile.delete())
-        vm.loadSaved(aiItem)
-        waitUntil { vm.nanoBananaUiState.value is NanoBananaUiState.Error }
-        assertEquals(
-            NanoBananaUiState.Error("Saved artwork image file is unavailable on this device."),
-            vm.nanoBananaUiState.value
-        )
+        // 3. Missing PNG file -> clears customWallBitmap gracefully, no crash
+        assertTrue(legacyFile.delete())
+        vm.applyCustomWallBitmap(Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888))
+        vm.loadSaved(legacyItem)
+        waitUntil { vm.customWallBitmap.value == null }
         assertNull(vm.customWallBitmap.value)
 
-        // 5. Re-create PNG and test deleteSaved deletes both DB row and PNG file
-        storedFile.parentFile?.mkdirs()
-        storedFile.writeBytes(encodeSamplePngBytes(12, 12))
-        assertTrue(storedFile.exists())
-        waitUntil { vm.savedCreations.value.any { it.id == aiItem.id } }
-
-        vm.deleteSaved(aiItem.id)
-        waitUntil { dao.getAllSaved().valueOrEmpty().isEmpty() && !storedFile.exists() }
-        assertFalse("Deleting AI Blackbook item must delete its PNG file", storedFile.exists())
+        // 4. Re-create PNG and test deleteSaved deletes both DB row and PNG file
+        legacyFile.writeBytes(encodeSamplePngBytes(12, 12))
+        assertTrue(legacyFile.exists())
+        vm.deleteSaved(legacyItem.id)
+        waitUntil { dao.getAllSaved().valueOrEmpty().isEmpty() && !legacyFile.exists() }
+        assertFalse("Deleting legacy AI Blackbook item must delete its PNG file", legacyFile.exists())
     }
 
     private fun kotlinx.coroutines.flow.Flow<List<SavedGraffiti>>.valueOrEmpty(): List<SavedGraffiti> =

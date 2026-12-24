@@ -2,14 +2,14 @@ package com.example.ui
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.ai.GeminiCharacterStickerService
 import com.example.ai.GeminiGraffitiService
-import com.example.ai.NanoBananaService
 import com.example.data.GraffitiRepository
 import com.example.model.PlayStoreSkus
 import com.example.model.SubscriptionTier
 import com.example.model.UserWalletState
 import com.example.model.applySkuPurchase
-import com.example.model.canSynthesizeNanoBanana
+import com.example.model.canGenerateAi
 import com.example.model.deductOneAiCredit
 import com.example.model.grantRewardedCredit
 import org.junit.Assert.assertEquals
@@ -132,7 +132,7 @@ class Milestone1MonetizationTest {
         )
         assertTrue(streetKingWithKey.canUseByok)
 
-        val check = canSynthesizeNanoBanana(streetKingWithKey)
+        val check = canGenerateAi(streetKingWithKey)
         assertTrue(check.allowed)
         assertTrue(check.usingCustomKey)
 
@@ -146,7 +146,7 @@ class Milestone1MonetizationTest {
     fun testAtomicCreditDeductionOnValidImageOnly() {
         // Non-paying install (even with legacy 3 credits) is locked with PAYMENT_REQUIRED
         val nonPayingLegacy = UserWalletState(tier = SubscriptionTier.FREE, aiCredits = 3)
-        val nonPayingCheck = canSynthesizeNanoBanana(nonPayingLegacy)
+        val nonPayingCheck = canGenerateAi(nonPayingLegacy)
         assertFalse(nonPayingCheck.allowed)
         assertEquals("PAYMENT_REQUIRED", nonPayingCheck.reason)
 
@@ -176,16 +176,16 @@ class Milestone1MonetizationTest {
         assertTrue(wallet.isAdFree)
 
         // 2. When balance reaches 0 for a paid user, synthesis is disallowed with OUT_OF_CREDITS
-        val check = canSynthesizeNanoBanana(wallet)
+        val check = canGenerateAi(wallet)
         assertFalse(check.allowed)
         assertEquals("OUT_OF_CREDITS", check.reason)
     }
 
     @Test
-    fun testNanoBananaValidModelsIncludeRequiredVersions() {
-        assertEquals("gemini-3.1-flash-image", NanoBananaService.MODEL_NAME)
+    fun testAiValidModelsIncludeRequiredVersions() {
+        assertEquals("gemini-3.1-flash-image", GeminiCharacterStickerService.MODEL_NAME)
         assertEquals("gemini-3.5-flash-lite", GeminiGraffitiService.MODEL)
-        val models = NanoBananaService.VALID_MODELS
+        val models = GeminiCharacterStickerService.VALID_MODELS
         assertTrue("Must include gemini-3.1-flash-image", models.contains("gemini-3.1-flash-image"))
         assertTrue("Must include gemini-3.1-flash-image-preview", models.contains("gemini-3.1-flash-image-preview"))
         assertTrue("Must include gemini-2.5-flash-image", models.contains("gemini-2.5-flash-image"))

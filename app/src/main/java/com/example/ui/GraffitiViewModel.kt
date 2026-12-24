@@ -1,13 +1,10 @@
 package com.example.ui
 
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.os.Build
-import android.provider.MediaStore
 import android.util.Log
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModel
@@ -17,10 +14,10 @@ import com.example.ads.AdIds
 import com.example.ads.RewardedAdManager
 import com.example.ai.AI_UNAVAILABLE_MESSAGE
 import com.example.ai.AiServiceException
+import com.example.ai.GeminiAiSupport
+import com.example.ai.GeminiCharacterStickerService
 import com.example.ai.GeminiGraffitiDesign
 import com.example.ai.GeminiGraffitiService
-import com.example.ai.NanoBananaAspectRatio
-import com.example.ai.NanoBananaService
 import com.example.auth.AuthManager
 import com.example.billing.EntitlementIntegrityVerifier
 import com.example.data.GraffitiFontEntity
@@ -41,19 +38,14 @@ import com.example.engine.StickerSheetLayout
 import com.example.model.AppNavigationPage
 import com.example.model.CanvasItemType
 import com.example.model.DraggableCanvasItem
-import com.example.model.FreehandStroke
 import com.example.model.GraffitiConfig
 import com.example.model.GraffitiFontStyle
 import com.example.model.GraffitiPalettes
 import com.example.model.MascotCharacter
 import com.example.model.MonetizationStore
-import com.example.model.NanoBananaPresets
-import com.example.model.NanoBananaStyle
 import com.example.model.SubscriptionTier
 import com.example.model.WallType
 import com.example.model.WildstyleTemplate
-import com.example.ui.components.NanoBananaMode
-import com.google.firebase.ai.type.ImageSize
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -80,25 +72,6 @@ data class WildstyleSnapshot(
     val config: GraffitiConfig,
     val customWallBitmap: Bitmap?
 )
-
-data class NanoBananaSnapshot(
-    val prompt: String,
-    val selectedStyleId: String,
-    val mode: NanoBananaMode,
-    val sketchStrokes: List<FreehandStroke>,
-    val uiState: NanoBananaUiState
-)
-
-sealed interface NanoBananaUiState {
-    data object Idle : NanoBananaUiState
-    data class Loading(val message: String) : NanoBananaUiState
-    data class Success(
-        val bitmap: Bitmap,
-        val prompt: String,
-        val isCharacterSticker: Boolean = false
-    ) : NanoBananaUiState
-    data class Error(val message: String) : NanoBananaUiState
-}
 
 class GraffitiViewModel(
     private val repository: GraffitiRepository,
@@ -238,7 +211,7 @@ class GraffitiViewModel(
                 updatedWallet.tier == SubscriptionTier.PACKOUT_PRO
             )
         _isAdFree.value = updatedWallet.isAdFree
-        _nanoBananaGenerationsUsed.value = updatedWallet.totalGenerationsUsed
+        _aiGenerationsUsed.value = updatedWallet.totalGenerationsUsed
     }
 
     private val _storeCatalogState = MutableStateFlow(com.example.billing.StoreCatalogState())
@@ -251,9 +224,9 @@ class GraffitiViewModel(
         }
     }
 
-    // ---- Nano Banana AI Quota State ----
-    private val _nanoBananaGenerationsUsed = MutableStateFlow(_wallet.value.totalGenerationsUsed)
-    val nanoBananaGenerationsUsed: StateFlow<Int> = _nanoBananaGenerationsUsed.asStateFlow()
+    // ---- Gemini AI Quota State ----
+    private val _aiGenerationsUsed = MutableStateFlow(_wallet.value.totalGenerationsUsed)
+    val aiGenerationsUsed: StateFlow<Int> = _aiGenerationsUsed.asStateFlow()
 
     private val _currentUser = MutableStateFlow<FirebaseUser?>(runCatching { AuthManager.currentUser }.getOrNull())
     val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
@@ -288,10 +261,6 @@ class GraffitiViewModel(
     private val _activePage = MutableStateFlow(AppNavigationPage.FREEHAND_CANVAS)
     val activePage: StateFlow<AppNavigationPage> = _activePage.asStateFlow()
 
-    // ---- Gemini Nano Banana 2.1 State ----
-    private val _nanoBananaUiState = MutableStateFlow<NanoBananaUiState>(NanoBananaUiState.Idle)
-    val nanoBananaUiState: StateFlow<NanoBananaUiState> = _nanoBananaUiState.asStateFlow()
-
     private val _customWallBitmap = MutableStateFlow<Bitmap?>(null)
     val customWallBitmap: StateFlow<Bitmap?> = _customWallBitmap.asStateFlow()
 
@@ -311,34 +280,6 @@ class GraffitiViewModel(
     private var pendingWildstyleTextSnapshot: WildstyleSnapshot? = null
     private var wildstyleTextDebounceJob: Job? = null
 
-    // ---- Nano Banana AI Studio State & History (bounded to MAX_HISTORY_SNAPSHOTS) ----
-    private val _nanoBananaPrompt = MutableStateFlow(NanoBananaPresets.STYLES[0].prompt)
-    val nanoBananaPrompt: StateFlow<String> = _nanoBananaPrompt.asStateFlow()
-
-    private val _nanoBananaSelectedStyleId = MutableStateFlow(NanoBananaPresets.STYLES[0].id)
-    val nanoBananaSelectedStyleId: StateFlow<String> = _nanoBananaSelectedStyleId.asStateFlow()
-
-    private val _nanoBananaMode = MutableStateFlow(NanoBananaMode.CREATE_IMAGE)
-    val nanoBananaMode: StateFlow<NanoBananaMode> = _nanoBananaMode.asStateFlow()
-
-    private val _nanoBananaAspectRatio = MutableStateFlow(NanoBananaAspectRatio.LANDSCAPE_4_3)
-    val nanoBananaAspectRatio: StateFlow<NanoBananaAspectRatio> = _nanoBananaAspectRatio.asStateFlow()
-
-    private val _nanoBananaTagText = MutableStateFlow("")
-    val nanoBananaTagText: StateFlow<String> = _nanoBananaTagText.asStateFlow()
-
-    private val _nanoBananaSketchStrokes = MutableStateFlow<List<FreehandStroke>>(emptyList())
-    val nanoBananaSketchStrokes: StateFlow<List<FreehandStroke>> = _nanoBananaSketchStrokes.asStateFlow()
-
-    private val nanoBananaUndoStack = ArrayDeque<NanoBananaSnapshot>()
-    private val nanoBananaRedoStack = ArrayDeque<NanoBananaSnapshot>()
-    private val _canUndoNanoBanana = MutableStateFlow(false)
-    val canUndoNanoBanana: StateFlow<Boolean> = _canUndoNanoBanana.asStateFlow()
-    private val _canRedoNanoBanana = MutableStateFlow(false)
-    val canRedoNanoBanana: StateFlow<Boolean> = _canRedoNanoBanana.asStateFlow()
-    private var pendingNanoBananaPromptSnapshot: NanoBananaSnapshot? = null
-    private var nanoBananaPromptDebounceJob: Job? = null
-
     private val aiQuotaLock = Any()
     private var inFlightAiReservations: Int = 0
     private var inFlightByokGenerations: Int = 0
@@ -354,7 +295,7 @@ class GraffitiViewModel(
     private fun tryReserveAiSlot(): AiSlotReservation {
         synchronized(aiQuotaLock) {
             val wallet = _wallet.value
-            val check = com.example.model.canSynthesizeNanoBanana(wallet)
+            val check = com.example.model.canGenerateAi(wallet)
             if (!check.allowed) {
                 return AiSlotReservation(allowed = false, usedByok = false, customKey = null)
             }
@@ -379,7 +320,7 @@ class GraffitiViewModel(
     private fun releaseAiSlot(deductCredit: Boolean, usedByok: Boolean = false) {
         synchronized(aiQuotaLock) {
             if (deductCredit) {
-                recordNanoBananaGenerationUsed()
+                recordAiGenerationUsed()
             }
             if (usedByok) {
                 inFlightByokGenerations = (inFlightByokGenerations - 1).coerceAtLeast(0)
@@ -949,15 +890,15 @@ class GraffitiViewModel(
         }
     }
 
-    fun canGenerateNanoBanana(): Boolean {
+    fun canGenerateAi(): Boolean {
         return when (_subscriptionTier.value) {
             SubscriptionTier.PRO_PLUS,
             SubscriptionTier.ALL_CITY_LEGEND_1999 -> true
-            SubscriptionTier.PACKOUT_PRO -> _nanoBananaGenerationsUsed.value < SubscriptionTier.PACKOUT_PRO_MAX_NANO_BANANA_GENERATIONS
+            SubscriptionTier.PACKOUT_PRO -> _aiGenerationsUsed.value < SubscriptionTier.PACKOUT_PRO_MAX_AI_GENERATIONS
             SubscriptionTier.ALL_CITY_LEGEND_ANNUAL,
             SubscriptionTier.STREET_KING_999,
             SubscriptionTier.STREET_KING_ANNUAL,
-            SubscriptionTier.FREE -> com.example.model.canSynthesizeNanoBanana(_wallet.value).allowed
+            SubscriptionTier.FREE -> com.example.model.canGenerateAi(_wallet.value).allowed
         }
     }
 
@@ -1054,11 +995,11 @@ class GraffitiViewModel(
         com.example.review.InAppReviewHelper.requestReview(activity)
     }
 
-    fun recordNanoBananaGenerationUsed() {
+    fun recordAiGenerationUsed() {
         var consumedKind: TokenKind? = null
         synchronized(aiQuotaLock) {
             val prevWallet = _wallet.value
-            val check = com.example.model.canSynthesizeNanoBanana(prevWallet)
+            val check = com.example.model.canGenerateAi(prevWallet)
             if (!check.usingCustomKey && check.allowed) {
                 consumedKind = if (prevWallet.freeTokens > 0) {
                     TokenKind.FREE_TOKEN
@@ -1075,7 +1016,7 @@ class GraffitiViewModel(
             val event = TokenMonitoringService.recordTokenConsumption(
                 context = appContext,
                 tokenKind = kind,
-                source = "nano_banana_ai",
+                source = "gemini_ai",
                 uid = signedInUid
             )
             if (!signedInUid.isNullOrBlank()) {
@@ -1083,20 +1024,20 @@ class GraffitiViewModel(
                     UserAccountRepository.syncTokenConsumptionToCloud(
                         uid = signedInUid,
                         eventId = event.eventId,
-                        source = "nano_banana_ai"
+                        source = "gemini_ai"
                     )
                 }
             }
         }
     }
 
-    fun setNanoBananaGenerationsUsed(count: Int) {
+    fun setAiGenerationsUsed(count: Int) {
         val nextWallet = _wallet.value.copy(totalGenerationsUsed = count)
         persistWalletState(nextWallet)
         applyWalletAndSyncDerivedFlows(nextWallet)
     }
 
-    fun resetNanoBananaGenerationsUsed() {
+    fun resetAiGenerationsUsed() {
         val nextWallet = _wallet.value.copy(totalGenerationsUsed = 0)
         persistWalletState(nextWallet)
         applyWalletAndSyncDerivedFlows(nextWallet)
@@ -2206,14 +2147,14 @@ class GraffitiViewModel(
     fun shareSavedItem(context: Context, saved: SavedGraffiti) {
         if (!_wallet.value.hasActivePaidAccess) return
         val aiImageFileName = saved.extractAiImageFileName()
-        if (aiImageFileName != null || saved.fontStyleName == SavedGraffiti.FONT_STYLE_NANO_BANANA_AI) {
-            val safeName = aiImageFileName?.let { File(it).name } ?: return
+        if (aiImageFileName != null) {
+            val safeName = File(aiImageFileName).name
             viewModelScope.launch {
                 val decoded = withContext(Dispatchers.IO) {
                     val file = File(File(appContext.filesDir, AI_BLACKBOOK_DIR), safeName)
                     if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
                 } ?: return@launch
-                shareNanoBananaArtwork(context, decoded, saved.text)
+                shareSavedBitmapArtwork(context, decoded, saved.text)
             }
         } else {
             viewModelScope.launch {
@@ -2245,79 +2186,9 @@ class GraffitiViewModel(
         }
     }
 
-    fun saveNanoBananaToBlackbook(
-        bitmap: Bitmap,
-        prompt: String,
-        onResult: (Boolean, String) -> Unit = { _, _ -> }
-    ) {
-        val tier = _subscriptionTier.value
-        if (!canSaveToBlackbook()) {
-            val msg = if (tier == SubscriptionTier.PACKOUT_PRO) {
-                "Black Book limit reached (3/3 items). Upgrade to Pro Plus for unlimited saves!"
-            } else {
-                "Black Book saving requires a Pro subscription or paid credit pack."
-            }
-            onResult(false, msg)
-            return
-        }
-        if (bitmap.isRecycled) {
-            onResult(false, "Cannot save recycled artwork image.")
-            return
-        }
-        viewModelScope.launch {
-            var writtenFile: File? = null
-            try {
-                val fileName = "nb_${System.currentTimeMillis()}_${random.nextInt(100000)}.png"
-                val savedFile = withContext(Dispatchers.IO) {
-                    val dir = File(appContext.filesDir, AI_BLACKBOOK_DIR).apply { mkdirs() }
-                    val outFile = File(dir, fileName)
-                    val ok = FileOutputStream(outFile).use { out ->
-                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-                    }
-                    if (!ok) {
-                        outFile.delete()
-                        throw IllegalStateException("Failed to encode PNG")
-                    }
-                    outFile
-                }
-                writtenFile = savedFile
-                val cleanPrompt = prompt.trim().ifBlank { "Nano Banana AI Art" }.take(60)
-                val entity = SavedGraffiti.forNanoBananaAi(
-                    title = cleanPrompt,
-                    prompt = cleanPrompt,
-                    imageFileName = savedFile.name,
-                    wallIndex = _config.value.wallIndex
-                )
-                repository.save(entity)
-                recordSaveUsed()
-                runCatching { EngagePublisher.publishContinuation(appContext) }
-                onResult(true, "AI artwork saved to Blackbook! 🍌")
-                maybePromptRateUs()
-            } catch (e: CancellationException) {
-                withContext(Dispatchers.IO + NonCancellable) {
-                    writtenFile?.delete()
-                }
-                throw e
-            } catch (e: Exception) {
-                withContext(Dispatchers.IO + NonCancellable) {
-                    writtenFile?.delete()
-                }
-                Log.e("GraffitiViewModel", "Failed to save Nano Banana artwork to Blackbook", e)
-                onResult(false, "Failed to save AI artwork to Blackbook.")
-            }
-        }
-    }
-
     fun loadSaved(saved: SavedGraffiti) {
         val aiImageFileName = saved.extractAiImageFileName()
-        if (aiImageFileName != null || saved.fontStyleName == SavedGraffiti.FONT_STYLE_NANO_BANANA_AI) {
-            if (aiImageFileName == null) {
-                clearCustomWallBitmap()
-                _nanoBananaUiState.value = NanoBananaUiState.Error(
-                    "Saved artwork image file is unavailable on this device."
-                )
-                return
-            }
+        if (aiImageFileName != null) {
             val safeName = File(aiImageFileName).name
             viewModelScope.launch {
                 val decoded = withContext(Dispatchers.IO) {
@@ -2326,11 +2197,7 @@ class GraffitiViewModel(
                 }
                 if (decoded == null) {
                     clearCustomWallBitmap()
-                    _nanoBananaUiState.value = NanoBananaUiState.Error(
-                        "Saved artwork image file is unavailable on this device."
-                    )
                 } else {
-                    _nanoBananaUiState.value = NanoBananaUiState.Success(decoded, saved.text)
                     applyCustomWallBitmap(decoded)
                 }
             }
@@ -2425,148 +2292,16 @@ class GraffitiViewModel(
         }
     }
 
-    // ---- Nano Banana AI Studio History & State ----
-    private fun syncNanoBananaHistoryFlags() {
-        _canUndoNanoBanana.value = nanoBananaUndoStack.isNotEmpty() ||
-            (pendingNanoBananaPromptSnapshot != null &&
-                pendingNanoBananaPromptSnapshot?.prompt != _nanoBananaPrompt.value)
-        _canRedoNanoBanana.value = nanoBananaRedoStack.isNotEmpty()
-    }
-
-    private fun currentNanoBananaSnapshot(): NanoBananaSnapshot = NanoBananaSnapshot(
-        prompt = _nanoBananaPrompt.value,
-        selectedStyleId = _nanoBananaSelectedStyleId.value,
-        mode = _nanoBananaMode.value,
-        sketchStrokes = _nanoBananaSketchStrokes.value.toList(),
-        uiState = _nanoBananaUiState.value
-    )
-
-    private fun pushNanoBananaSnapshot(snapshot: NanoBananaSnapshot = currentNanoBananaSnapshot()) {
-        if (nanoBananaUndoStack.size >= MAX_HISTORY_SNAPSHOTS) {
-            nanoBananaUndoStack.removeFirst()
-        }
-        nanoBananaUndoStack.addLast(snapshot)
-        nanoBananaRedoStack.clear()
-        syncNanoBananaHistoryFlags()
-    }
-
-    private fun flushPendingNanoBananaPromptSnapshot() {
-        nanoBananaPromptDebounceJob?.cancel()
-        nanoBananaPromptDebounceJob = null
-        val pending = pendingNanoBananaPromptSnapshot ?: return
-        pendingNanoBananaPromptSnapshot = null
-        if (pending.prompt != _nanoBananaPrompt.value) {
-            pushNanoBananaSnapshot(pending)
-        } else {
-            syncNanoBananaHistoryFlags()
-        }
-    }
-
-    fun addNanoBananaSketchStroke(stroke: FreehandStroke) {
-        flushPendingNanoBananaPromptSnapshot()
-        pushNanoBananaSnapshot()
-        _nanoBananaSketchStrokes.update { it + stroke }
-    }
-
-    fun updateNanoBananaPrompt(prompt: String) {
-        if (pendingNanoBananaPromptSnapshot == null) {
-            pendingNanoBananaPromptSnapshot = currentNanoBananaSnapshot()
-        }
-        _nanoBananaPrompt.value = prompt
-        syncNanoBananaHistoryFlags()
-        nanoBananaPromptDebounceJob?.cancel()
-        nanoBananaPromptDebounceJob = viewModelScope.launch {
-            delay(300L)
-            flushPendingNanoBananaPromptSnapshot()
-        }
-    }
-
-    fun selectNanoBananaStyle(style: NanoBananaStyle) {
-        flushPendingNanoBananaPromptSnapshot()
-        pushNanoBananaSnapshot()
-        _nanoBananaSelectedStyleId.value = style.id
-        _nanoBananaPrompt.value = style.prompt
-    }
-
-    fun setNanoBananaAspectRatio(aspectRatio: NanoBananaAspectRatio) {
-        _nanoBananaAspectRatio.value = aspectRatio
-    }
-
-    fun updateNanoBananaTagText(tag: String) {
-        _nanoBananaTagText.value = tag.take(18)
-    }
-
-    fun setNanoBananaMode(mode: NanoBananaMode) {
-        flushPendingNanoBananaPromptSnapshot()
-        pushNanoBananaSnapshot()
-        val prevStyle = NanoBananaPresets.STYLES.firstOrNull { it.id == _nanoBananaSelectedStyleId.value }
-        _nanoBananaMode.value = mode
-        if ((mode == NanoBananaMode.CHARACTER_STICKER || mode == NanoBananaMode.EDIT_IMAGE) &&
-            prevStyle != null &&
-            _nanoBananaPrompt.value == prevStyle.prompt
-        ) {
-            _nanoBananaPrompt.value = ""
-        }
-    }
-
-    fun undoNanoBanana() {
-        flushPendingNanoBananaPromptSnapshot()
-        if (nanoBananaUndoStack.isEmpty()) return
-        val prev = nanoBananaUndoStack.removeLast()
-        if (nanoBananaRedoStack.size >= MAX_HISTORY_SNAPSHOTS) {
-            nanoBananaRedoStack.removeFirst()
-        }
-        nanoBananaRedoStack.addLast(currentNanoBananaSnapshot())
-        _nanoBananaPrompt.value = prev.prompt
-        _nanoBananaSelectedStyleId.value = prev.selectedStyleId
-        _nanoBananaMode.value = prev.mode
-        _nanoBananaSketchStrokes.value = prev.sketchStrokes
-        _nanoBananaUiState.value = prev.uiState
-        syncNanoBananaHistoryFlags()
-    }
-
-    fun redoNanoBanana() {
-        flushPendingNanoBananaPromptSnapshot()
-        if (nanoBananaRedoStack.isEmpty()) return
-        val next = nanoBananaRedoStack.removeLast()
-        if (nanoBananaUndoStack.size >= MAX_HISTORY_SNAPSHOTS) {
-            nanoBananaUndoStack.removeFirst()
-        }
-        nanoBananaUndoStack.addLast(currentNanoBananaSnapshot())
-        _nanoBananaPrompt.value = next.prompt
-        _nanoBananaSelectedStyleId.value = next.selectedStyleId
-        _nanoBananaMode.value = next.mode
-        _nanoBananaSketchStrokes.value = next.sketchStrokes
-        _nanoBananaUiState.value = next.uiState
-        syncNanoBananaHistoryFlags()
-    }
-
-    fun deleteNanoBananaWork() {
-        flushPendingNanoBananaPromptSnapshot()
-        pushNanoBananaSnapshot()
-        _nanoBananaSketchStrokes.value = emptyList()
-        _nanoBananaPrompt.value = ""
-        _nanoBananaUiState.value = NanoBananaUiState.Idle
-    }
-
     fun consumeDeepLinkRoute(route: EngageDeepLinkRoute) {
         when (route) {
             is EngageDeepLinkRoute.StudioStyle -> {
-                val nanoStyle = NanoBananaPresets.STYLES.firstOrNull {
+                val wildTemplate = com.example.model.WildstylePresets.TEMPLATES.firstOrNull {
                     it.id.equals(route.styleId, ignoreCase = true)
                 }
-                if (nanoStyle != null) {
-                    selectNanoBananaStyle(nanoStyle)
-                    _activePage.value = AppNavigationPage.NANO_BANANA_AI
-                } else {
-                    val wildTemplate = com.example.model.WildstylePresets.TEMPLATES.firstOrNull {
-                        it.id.equals(route.styleId, ignoreCase = true)
-                    }
-                    if (wildTemplate != null) {
-                        selectWildstyleTemplate(wildTemplate)
-                    }
-                    _activePage.value = AppNavigationPage.WILDSTYLE_STUDIO
+                if (wildTemplate != null) {
+                    selectWildstyleTemplate(wildTemplate)
                 }
+                _activePage.value = AppNavigationPage.WILDSTYLE_STUDIO
             }
             is EngageDeepLinkRoute.StudioPage -> {
                 _activePage.value = route.page
@@ -2581,220 +2316,20 @@ class GraffitiViewModel(
                 val existing = savedCreations.value.firstOrNull { it.id == route.savedId }
                 if (existing != null) {
                     loadSaved(existing)
-                    _activePage.value = if (existing.fontStyleName == SavedGraffiti.FONT_STYLE_NANO_BANANA_AI) {
-                        AppNavigationPage.NANO_BANANA_AI
-                    } else {
-                        AppNavigationPage.WILDSTYLE_STUDIO
-                    }
+                    _activePage.value = AppNavigationPage.WILDSTYLE_STUDIO
                 } else {
                     viewModelScope.launch {
                         val found = savedCreations.value.firstOrNull { it.id == route.savedId }
                             ?: repository.allSaved.first().firstOrNull { it.id == route.savedId }
                         if (found != null) {
                             loadSaved(found)
-                            _activePage.value = if (found.fontStyleName == SavedGraffiti.FONT_STYLE_NANO_BANANA_AI) {
-                                AppNavigationPage.NANO_BANANA_AI
-                            } else {
-                                AppNavigationPage.WILDSTYLE_STUDIO
-                            }
-                        } else {
-                            _activePage.value = AppNavigationPage.WILDSTYLE_STUDIO
                         }
+                        _activePage.value = AppNavigationPage.WILDSTYLE_STUDIO
                     }
                 }
             }
             EngageDeepLinkRoute.SignIn -> {
                 _pendingOpenCloudSync.value = true
-            }
-        }
-    }
-
-    // ---- Gemini Nano Banana 2 Image Generation & Editing ----
-    fun generateNanoBananaArt(
-        promptText: String,
-        styleName: String? = null,
-        stylePrompt: String? = null,
-        characterName: String? = null,
-        tagText: String? = null,
-        aspectRatio: NanoBananaAspectRatio = _nanoBananaAspectRatio.value,
-        sketchBitmap: Bitmap? = null
-    ) {
-        val synthCheck = com.example.model.canSynthesizeNanoBanana(_wallet.value)
-        if (!synthCheck.allowed) {
-            val msg = if (synthCheck.reason == "OUT_OF_CREDITS") {
-                "Out of AI Paint spray cans. Tap the 🍌 pill to top up or unlock a VIP Plan!"
-            } else {
-                "🔒 AI Studio requires a paid plan, AI Spray Can pack, or rewarded free token."
-            }
-            _nanoBananaUiState.value = NanoBananaUiState.Error(msg)
-            return
-        }
-        val cleaned = promptText.trim(' ', '"', '\'', '\t', '\n', '\r')
-        val cleanedStylePrompt = stylePrompt?.trim(' ', '"', '\'', '\t', '\n', '\r')
-        val cleanedTag = tagText?.trim(' ', '"', '\'', '\t', '\n', '\r')
-        if (cleaned.isBlank() && cleanedStylePrompt.isNullOrBlank() && cleanedTag.isNullOrBlank()) {
-            Log.e("GraffitiViewModel", "Nano Banana generation failed [code=BLANK_INPUT]")
-            _nanoBananaUiState.value = NanoBananaUiState.Error(AI_UNAVAILABLE_MSG)
-            return
-        }
-
-        val effectivePrompt = NanoBananaService.buildStreetArtPrompt(
-            userText = promptText,
-            styleName = styleName,
-            stylePrompt = stylePrompt,
-            characterName = characterName,
-            tagText = cleanedTag
-        ).ifBlank {
-            Log.e("GraffitiViewModel", "Nano Banana generation failed [code=BLANK_INPUT]")
-            _nanoBananaUiState.value = NanoBananaUiState.Error(AI_UNAVAILABLE_MSG)
-            return
-        }
-
-        val reservation = tryReserveAiSlot()
-        if (!reservation.allowed) {
-            _nanoBananaUiState.value = NanoBananaUiState.Error("Out of AI Paint spray cans. Tap the 🍌 pill to top up or unlock a VIP Plan!")
-            return
-        }
-
-        val usableSketch = sketchBitmap?.takeIf { !it.isRecycled }
-        val isFreeRewardedRender = !reservation.usedByok && _wallet.value.freeTokens > 0
-        val resolvedImageSize = if (isFreeRewardedRender) ImageSize.SIZE_512 else ImageSize.SIZE_1K
-        viewModelScope.launch {
-            var deductCredit = false
-            val loadingText = if (usableSketch != null) {
-                "Turning your sketch into street art with Nano Banana (${aspectRatio.label})..."
-            } else {
-                "Synthesizing street art with Nano Banana (${aspectRatio.label}, 30-60s)..."
-            }
-            _nanoBananaUiState.value = NanoBananaUiState.Loading(loadingText)
-            try {
-                withTimeout(95_000L) {
-                    val customKey = if (reservation.usedByok) reservation.customKey else null
-                    val result = if (usableSketch != null) {
-                        NanoBananaService.generateImageFromSketch(
-                            sketchBitmap = usableSketch,
-                            promptText = effectivePrompt,
-                            customApiKey = customKey,
-                            aspectRatio = aspectRatio,
-                            imageSize = resolvedImageSize
-                        )
-                    } else {
-                        NanoBananaService.generateImage(
-                            promptText = effectivePrompt,
-                            customApiKey = customKey,
-                            aspectRatio = aspectRatio,
-                            imageSize = resolvedImageSize
-                        )
-                    }
-                    result.fold(
-                        onSuccess = { bitmap ->
-                            deductCredit = true
-                            flushPendingNanoBananaPromptSnapshot()
-                            pushNanoBananaSnapshot()
-                            if (usableSketch != null) {
-                                _nanoBananaSketchStrokes.value = emptyList()
-                            }
-                            _nanoBananaUiState.value = NanoBananaUiState.Success(bitmap, effectivePrompt)
-                        },
-                        onFailure = { error ->
-                            deductCredit = false
-                            val errorCode = extractAiErrorCode(error)
-                            Log.e("GraffitiViewModel", "Nano Banana generation failed [code=$errorCode]", error)
-                            _nanoBananaUiState.value = NanoBananaUiState.Error(
-                                NanoBananaService.userFacingMessageForErrorCode(errorCode)
-                            )
-                        }
-                    )
-                }
-            } catch (e: TimeoutCancellationException) {
-                deductCredit = false
-                Log.e("GraffitiViewModel", "Nano Banana generation failed [code=TIMEOUT]", e)
-                _nanoBananaUiState.value = NanoBananaUiState.Error(AI_UNAVAILABLE_MSG)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                deductCredit = false
-                val errorCode = extractAiErrorCode(e)
-                Log.e("GraffitiViewModel", "Nano Banana generation exception [code=$errorCode]", e)
-                _nanoBananaUiState.value = NanoBananaUiState.Error(
-                    NanoBananaService.userFacingMessageForErrorCode(errorCode)
-                )
-            } finally {
-                releaseAiSlot(
-                    deductCredit = deductCredit && !reservation.usedByok,
-                    usedByok = reservation.usedByok
-                )
-            }
-        }
-    }
-
-    fun editNanoBananaArt(inputBitmap: Bitmap, instruction: String) {
-        val synthCheck = com.example.model.canSynthesizeNanoBanana(_wallet.value)
-        if (!synthCheck.allowed) {
-            val msg = if (synthCheck.reason == "OUT_OF_CREDITS") {
-                "Out of AI Paint spray cans. Tap the 🍌 pill to top up or unlock a VIP Plan!"
-            } else {
-                "🔒 AI Studio requires a paid plan, AI Spray Can pack, or rewarded free token."
-            }
-            _nanoBananaUiState.value = NanoBananaUiState.Error(msg)
-            return
-        }
-        val cleaned = instruction.trim(' ', '"', '\'', '\t', '\n', '\r')
-        if (cleaned.isBlank()) {
-            Log.e("GraffitiViewModel", "Nano Banana edit failed [code=BLANK_INPUT]")
-            _nanoBananaUiState.value = NanoBananaUiState.Error(AI_UNAVAILABLE_MSG)
-            return
-        }
-
-        val reservation = tryReserveAiSlot()
-        if (!reservation.allowed) {
-            _nanoBananaUiState.value = NanoBananaUiState.Error("Out of AI Paint spray cans. Tap the 🍌 pill to top up or unlock a VIP Plan!")
-            return
-        }
-
-        viewModelScope.launch {
-            var deductCredit = false
-            _nanoBananaUiState.value = NanoBananaUiState.Loading("Applying edits with Nano Banana 2 (30-60s)...")
-            try {
-                withTimeout(95_000L) {
-                    val customKey = if (reservation.usedByok) reservation.customKey else null
-                    val result = NanoBananaService.editImage(inputBitmap, instruction, customApiKey = customKey)
-                    result.fold(
-                        onSuccess = { bitmap ->
-                            deductCredit = true
-                            flushPendingNanoBananaPromptSnapshot()
-                            pushNanoBananaSnapshot()
-                            _nanoBananaSketchStrokes.value = emptyList()
-                            _nanoBananaUiState.value = NanoBananaUiState.Success(bitmap, instruction)
-                        },
-                        onFailure = { error ->
-                            deductCredit = false
-                            val errorCode = extractAiErrorCode(error)
-                            Log.e("GraffitiViewModel", "Nano Banana edit failed [code=$errorCode]", error)
-                            _nanoBananaUiState.value = NanoBananaUiState.Error(
-                                NanoBananaService.userFacingMessageForErrorCode(errorCode)
-                            )
-                        }
-                    )
-                }
-            } catch (e: TimeoutCancellationException) {
-                deductCredit = false
-                Log.e("GraffitiViewModel", "Nano Banana edit failed [code=TIMEOUT]", e)
-                _nanoBananaUiState.value = NanoBananaUiState.Error(AI_UNAVAILABLE_MSG)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                deductCredit = false
-                val errorCode = extractAiErrorCode(e)
-                Log.e("GraffitiViewModel", "Nano Banana edit exception [code=$errorCode]", e)
-                _nanoBananaUiState.value = NanoBananaUiState.Error(
-                    NanoBananaService.userFacingMessageForErrorCode(errorCode)
-                )
-            } finally {
-                releaseAiSlot(
-                    deductCredit = deductCredit && !reservation.usedByok,
-                    usedByok = reservation.usedByok
-                )
             }
         }
     }
@@ -2824,14 +2359,13 @@ class GraffitiViewModel(
         onOutOfCredits: () -> Unit = {},
         onComplete: (Boolean, String) -> Unit = { _, _ -> }
     ) {
-        val synthCheck = com.example.model.canSynthesizeNanoBanana(_wallet.value)
+        val synthCheck = com.example.model.canGenerateAi(_wallet.value)
         if (!synthCheck.allowed) {
             val msg = if (synthCheck.reason == "OUT_OF_CREDITS") {
                 "🔒 Out of AI Paint spray cans. Top up or activate BYOK."
             } else {
                 "🔒 AI Character Stickers require a paid plan, AI Spray Can pack, or rewarded free token."
             }
-            _nanoBananaUiState.value = NanoBananaUiState.Error(msg)
             onOutOfCredits()
             onComplete(false, msg)
             return
@@ -2839,7 +2373,6 @@ class GraffitiViewModel(
         val cleanedPrompt = prompt.trim(' ', '"', '\'', '\t', '\n', '\r')
         if (cleanedPrompt.isBlank()) {
             Log.e("GraffitiViewModel", "Custom character sticker failed [code=BLANK_INPUT]")
-            _nanoBananaUiState.value = NanoBananaUiState.Error(AI_UNAVAILABLE_MSG)
             onComplete(false, AI_UNAVAILABLE_MSG)
             return
         }
@@ -2847,7 +2380,6 @@ class GraffitiViewModel(
         val reservation = tryReserveAiSlot()
         if (!reservation.allowed) {
             val msg = "🔒 Out of AI Paint spray cans. Top up or activate BYOK."
-            _nanoBananaUiState.value = NanoBananaUiState.Error(msg)
             onOutOfCredits()
             onComplete(false, msg)
             return
@@ -2857,11 +2389,10 @@ class GraffitiViewModel(
             var succeeded = false
             var completion: Pair<Boolean, String>? = null
             _isGeneratingCharacter.value = true
-            _nanoBananaUiState.value = NanoBananaUiState.Loading("Synthesizing custom AI character sticker...")
             try {
                 withTimeout(95_000L) {
                     val customKey = if (reservation.usedByok) reservation.customKey else null
-                    val result = NanoBananaService.generateCharacterSticker(
+                    val result = GeminiCharacterStickerService.generateCharacterSticker(
                         characterPrompt = cleanedPrompt,
                         onSprayCan = onSprayCan,
                         customApiKey = customKey
@@ -2873,14 +2404,6 @@ class GraffitiViewModel(
                             withContext(Dispatchers.IO) {
                                 CharacterBitmapStore.put(appContext, charId, bitmap)
                             }
-                            flushPendingNanoBananaPromptSnapshot()
-                            pushNanoBananaSnapshot()
-                            _nanoBananaSketchStrokes.value = emptyList()
-                            _nanoBananaUiState.value = NanoBananaUiState.Success(
-                                bitmap = bitmap,
-                                prompt = cleanedPrompt,
-                                isCharacterSticker = true
-                            )
                             if (applyToPiece) {
                                 flushPendingWildstyleTextSnapshot()
                                 commitWildstyleSnapshot()
@@ -2902,9 +2425,8 @@ class GraffitiViewModel(
                         onFailure = { error ->
                             succeeded = false
                             val errorCode = extractAiErrorCode(error)
-                            val userMsg = NanoBananaService.userFacingMessageForErrorCode(errorCode)
+                            val userMsg = GeminiAiSupport.userFacingMessageForErrorCode(errorCode)
                             Log.e("GraffitiViewModel", "Custom character sticker failed [code=$errorCode]", error)
-                            _nanoBananaUiState.value = NanoBananaUiState.Error(userMsg)
                             completion = false to userMsg
                         }
                     )
@@ -2912,7 +2434,6 @@ class GraffitiViewModel(
             } catch (e: TimeoutCancellationException) {
                 succeeded = false
                 Log.e("GraffitiViewModel", "Custom character sticker failed [code=TIMEOUT]", e)
-                _nanoBananaUiState.value = NanoBananaUiState.Error(AI_UNAVAILABLE_MSG)
                 completion = false to AI_UNAVAILABLE_MSG
             } catch (e: CancellationException) {
                 throw e
@@ -2920,7 +2441,6 @@ class GraffitiViewModel(
                 succeeded = false
                 val errorCode = extractAiErrorCode(e)
                 Log.e("GraffitiViewModel", "Custom character sticker exception [code=$errorCode]", e)
-                _nanoBananaUiState.value = NanoBananaUiState.Error(AI_UNAVAILABLE_MSG)
                 completion = false to AI_UNAVAILABLE_MSG
             } finally {
                 releaseAiSlot(
@@ -2961,7 +2481,7 @@ class GraffitiViewModel(
         onError: (String) -> Unit = {},
         onResult: (GeminiGraffitiDesign?) -> Unit
     ) {
-        if (!com.example.model.canSynthesizeNanoBanana(_wallet.value).allowed) {
+        if (!com.example.model.canGenerateAi(_wallet.value).allowed) {
             onOutOfCredits()
             onResult(null)
             return
@@ -3025,7 +2545,7 @@ class GraffitiViewModel(
         onError: (String) -> Unit = {},
         onResult: (List<String>) -> Unit
     ) {
-        if (!com.example.model.canSynthesizeNanoBanana(_wallet.value).allowed) {
+        if (!com.example.model.canGenerateAi(_wallet.value).allowed) {
             onOutOfCredits()
             onResult(emptyList())
             return
@@ -3083,59 +2603,13 @@ class GraffitiViewModel(
         }
     }
 
-    fun resetNanoBananaState() {
-        _nanoBananaUiState.value = NanoBananaUiState.Idle
-    }
-
-    fun saveNanoBananaToGallery(
-        context: Context,
-        bitmap: Bitmap,
-        onResult: (Boolean, String) -> Unit
-    ) {
-        if (!_wallet.value.hasPaidAccess) {
-            onResult(false, "🔒 Make any purchase (VIP plan or AI Spray Can pack) to save AI artwork.")
-            return
-        }
-        viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    val fileName = "nano_banana_graffiti_${System.currentTimeMillis()}.png"
-                    val contentValues = ContentValues().apply {
-                        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-                        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/GraffitiCreator")
-                            put(MediaStore.Images.Media.IS_PENDING, 1)
-                        }
-                    }
-                    val resolver = context.contentResolver
-                    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
-                        ?: throw IllegalStateException("Could not create MediaStore entry")
-                    resolver.openOutputStream(uri)?.use { out ->
-                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        contentValues.clear()
-                        contentValues.put(MediaStore.Images.Media.IS_PENDING, 0)
-                        resolver.update(uri, contentValues, null, null)
-                    }
-                }
-                recordSaveUsed()
-                onResult(true, "Saved Nano Banana artwork to Pictures/GraffitiCreator ✔")
-                maybePromptRateUs()
-            } catch (e: Exception) {
-                onResult(false, "Save failed: ${e.localizedMessage ?: "Unknown error"}")
-            }
-        }
-    }
-
-    fun shareNanoBananaArtwork(context: Context, bitmap: Bitmap, prompt: String) {
+    fun shareSavedBitmapArtwork(context: Context, bitmap: Bitmap, title: String) {
         if (!_wallet.value.hasPaidAccess) return
         viewModelScope.launch {
             try {
                 val uri = withContext(Dispatchers.IO) {
                     val cacheDir = File(context.cacheDir, "images").apply { mkdirs() }
-                    val shareFile = File(cacheDir, "nano_banana_art.png")
+                    val shareFile = File(cacheDir, "shared_artwork.png")
                     FileOutputStream(shareFile).use { out ->
                         bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
                     }
@@ -3145,15 +2619,20 @@ class GraffitiViewModel(
                         shareFile
                     )
                 }
+                val subjectTitle = title.trim().ifBlank { "Graffiti Artwork" }
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "image/png"
                     putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_SUBJECT, "Insane Street Art (Nano Banana 2)")
-                    putExtra(Intent.EXTRA_TEXT, "Created with gemini-3.1-flash-image: \"$prompt\" via Project Graffiti!")
+                    putExtra(Intent.EXTRA_SUBJECT, "My Graffiti Artwork: $subjectTitle")
+                    putExtra(Intent.EXTRA_TEXT, "Check out my graffiti artwork created with Project Graffiti!")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
+                val chooser = Intent.createChooser(intent, "Share Street Art")
+                if (context !is android.app.Activity) {
+                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
                 (context.applicationContext as? com.example.GraffitiApp)?.appOpenAdManager?.skipNextResume()
-                context.startActivity(Intent.createChooser(intent, "Share Street Art"))
+                context.startActivity(chooser)
             } catch (e: Exception) {
                 Log.e("GraffitiViewModel", "Share failed", e)
             }

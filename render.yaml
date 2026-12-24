@@ -13,3 +13,13 @@ services:
         value: production
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false
+      - key: GCP_PROJECT_ID
+        value: project-graffiti-c3b6d
+      - key: PUBSUB_CLOUD_EVENTS_TOPIC
+        value: graffiti-cloud-events
+      - key: PUBSUB_PLAY_RTDN_TOPIC
+        value: graffiti-play-rtdn
+      - key: PUBSUB_DLQ_TOPIC
+        value: graffiti-cloud-events-dlq
+      - key: PUBSUB_PUSH_TOKEN
+        sync: false

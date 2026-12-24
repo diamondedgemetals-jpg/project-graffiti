@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.example.data.SavedGraffiti
 import com.example.model.AppNavigationPage
-import com.example.model.NanoBananaStyle
+import com.example.model.WildstyleTemplate
 import com.google.android.engage.common.datamodel.ArticleEntity
 import com.google.android.engage.common.datamodel.GenericFeaturedEntity
 import com.google.android.engage.common.datamodel.Image
@@ -58,14 +58,14 @@ object ItemToEntityConverter {
     }
 
     /**
-     * Converts a NanoBananaStyle preset to an ArticleEntity for Recommendation clusters.
+     * Converts a WildstyleTemplate preset to an ArticleEntity for Recommendation clusters.
      */
-    fun convertPresetToRecommendation(preset: NanoBananaStyle, context: Context): ArticleEntity {
+    fun convertPresetToRecommendation(preset: WildstyleTemplate, context: Context): ArticleEntity {
         val drawable = posterDrawableForKey(preset.id)
         return ArticleEntity.Builder()
             .setEntityId("preset_${preset.id}")
             .setTitle(preset.name)
-            .setDescription(preset.prompt)
+            .setDescription(preset.description)
             .setActionUri(Uri.parse("graffiti://studio?style=${preset.id}"))
             .addPosterImage(
                 resolvePosterImage(
@@ -78,14 +78,14 @@ object ItemToEntityConverter {
     }
 
     /**
-     * Converts a NanoBananaStyle preset to a GenericFeaturedEntity for Featured clusters.
+     * Converts a WildstyleTemplate preset to a GenericFeaturedEntity for Featured clusters.
      */
-    fun convertPresetToFeatured(preset: NanoBananaStyle, context: Context): GenericFeaturedEntity {
+    fun convertPresetToFeatured(preset: WildstyleTemplate, context: Context): GenericFeaturedEntity {
         val drawable = posterDrawableForKey(preset.id)
         return GenericFeaturedEntity.Builder()
             .setEntityId("featured_${preset.id}")
             .setTitle(preset.name)
-            .setDescription(preset.prompt)
+            .setDescription(preset.description)
             .setActionUri(Uri.parse("graffiti://studio?style=${preset.id}"))
             .addPosterImage(
                 resolvePosterImage(
@@ -98,14 +98,13 @@ object ItemToEntityConverter {
     }
 
     /**
-     * Converts one of the 3 creative workspaces ([AppNavigationPage]) into a [GenericFeaturedEntity]
-     * so users can launch directly into Freehand Canvas, Wildstyle Studio, or Nano Banana AI.
+     * Converts one of the creative workspaces ([AppNavigationPage]) into a [GenericFeaturedEntity]
+     * so users can launch directly into Freehand Canvas or Wildstyle Studio.
      */
     fun convertWorkspaceToFeatured(page: AppNavigationPage, context: Context): GenericFeaturedEntity {
         val drawable = when (page) {
             AppNavigationPage.FREEHAND_CANVAS -> "engage_poster_subway_16x9"
             AppNavigationPage.WILDSTYLE_STUDIO -> "engage_poster_brick_16x9"
-            AppNavigationPage.NANO_BANANA_AI -> "engage_poster_wall_16x9"
         }
         return GenericFeaturedEntity.Builder()
             .setEntityId("workspace_${page.name.lowercase()}")

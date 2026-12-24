@@ -77,9 +77,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ads.AdIds
 import com.example.ai.AiReportSurface
-import com.example.data.SavedGraffiti
 import com.example.engage.EngageDeepLinkRouter
-import com.example.engine.GraffitiRenderer
 import com.example.engine.StickerFormat
 import com.example.engine.StickerSheetLayout
 import com.example.model.AppNavigationPage
@@ -92,15 +90,11 @@ import com.example.ui.components.ExportBottomSheet
 import com.example.ui.components.FreehandDrawingCanvas
 import com.example.ui.components.LegalDocsDialog
 import com.example.ui.components.LegalTab
-import com.example.ui.components.NanoBananaAiStudioPage
-import com.example.ui.components.NanoBananaMode
 import com.example.ui.components.PaywallTab
 import com.example.ui.components.ProSubscriptionDialog
 import com.example.ui.components.RateUsDialog
 import com.example.ui.components.WildstyleStudioPage
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal tailrec fun Context.findActivity(): android.app.Activity? = when (this) {
     is android.app.Activity -> this
@@ -139,19 +133,10 @@ fun GraffitiScreen(
     val activePage by viewModel.activePage.collectAsStateWithLifecycle()
     val showRateUsDialog by viewModel.showRateUsDialog.collectAsStateWithLifecycle()
     val showAdFreeDialog by viewModel.showAdFreeDialog.collectAsStateWithLifecycle()
-    val nanoBananaUiState by viewModel.nanoBananaUiState.collectAsStateWithLifecycle()
     val customWallBitmap by viewModel.customWallBitmap.collectAsStateWithLifecycle()
     val isGeneratingCharacter by viewModel.isGeneratingCharacter.collectAsStateWithLifecycle()
     val canUndoWildstyle by viewModel.canUndoWildstyle.collectAsStateWithLifecycle()
     val canRedoWildstyle by viewModel.canRedoWildstyle.collectAsStateWithLifecycle()
-    val nanoBananaSketchStrokes by viewModel.nanoBananaSketchStrokes.collectAsStateWithLifecycle()
-    val canUndoNanoBanana by viewModel.canUndoNanoBanana.collectAsStateWithLifecycle()
-    val canRedoNanoBanana by viewModel.canRedoNanoBanana.collectAsStateWithLifecycle()
-    val nanoBananaPrompt by viewModel.nanoBananaPrompt.collectAsStateWithLifecycle()
-    val nanoBananaSelectedStyleId by viewModel.nanoBananaSelectedStyleId.collectAsStateWithLifecycle()
-    val nanoBananaMode by viewModel.nanoBananaMode.collectAsStateWithLifecycle()
-    val nanoBananaAspectRatio by viewModel.nanoBananaAspectRatio.collectAsStateWithLifecycle()
-    val nanoBananaTagText by viewModel.nanoBananaTagText.collectAsStateWithLifecycle()
     val pendingDeepLink by EngageDeepLinkRouter.pendingRoute.collectAsStateWithLifecycle()
     val pendingOpenCloudSync by viewModel.pendingOpenCloudSync.collectAsStateWithLifecycle()
 
@@ -609,7 +594,6 @@ fun GraffitiScreen(
                 val currentTabIndex = when (activePage) {
                     AppNavigationPage.FREEHAND_CANVAS -> 0
                     AppNavigationPage.WILDSTYLE_STUDIO -> 1
-                    AppNavigationPage.NANO_BANANA_AI -> 2
                 }
                 TabRow(
                     selectedTabIndex = currentTabIndex,
@@ -621,7 +605,6 @@ fun GraffitiScreen(
                             color = when (activePage) {
                                 AppNavigationPage.FREEHAND_CANVAS -> Color(0xFF00DCFF)
                                 AppNavigationPage.WILDSTYLE_STUDIO -> Color(0xFFFF50B4)
-                                AppNavigationPage.NANO_BANANA_AI -> Color(0xFFFFDC00)
                             },
                             height = 3.dp
                         )
@@ -676,26 +659,6 @@ fun GraffitiScreen(
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Black,
                                     color = if (activePage == AppNavigationPage.WILDSTYLE_STUDIO) Color(0xFFFF50B4) else Color(0xFF7E8498)
-                                )
-                            }
-                        }
-                    )
-
-                    Tab(
-                        selected = activePage == AppNavigationPage.NANO_BANANA_AI,
-                        onClick = { viewModel.setNavigationPage(AppNavigationPage.NANO_BANANA_AI) },
-                        modifier = Modifier
-                            .height(42.dp)
-                            .testTag("tab_nano_banana_ai"),
-                        text = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("🍌", fontSize = 12.sp)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "NANO BANANA",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = if (activePage == AppNavigationPage.NANO_BANANA_AI) Color(0xFFFFDC00) else Color(0xFF7E8498)
                                 )
                             }
                         }
@@ -819,7 +782,7 @@ fun GraffitiScreen(
                         wallet = wallet,
                         hasCustomWall = customWallBitmap != null,
                         isGeneratingCharacter = isGeneratingCharacter,
-                        isExternalAiBusy = nanoBananaUiState is NanoBananaUiState.Loading,
+                        isExternalAiBusy = false,
                         onClearCustomWall = { viewModel.clearCustomWallBitmap() },
                         onGenerateGeminiDesign = { prompt, cb ->
                             viewModel.generateGeminiDesignWithCap(
@@ -865,127 +828,6 @@ fun GraffitiScreen(
                             showCloudSyncDialog = true
                         },
                         isSignedIn = currentUser != null,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                AppNavigationPage.NANO_BANANA_AI -> {
-                    var fallbackCanvasBitmap by remember { mutableStateOf<Bitmap?>(null) }
-                    LaunchedEffect(nanoBananaMode, nanoBananaUiState, config) {
-                        val hasEditableMural = (nanoBananaUiState as? NanoBananaUiState.Success)?.isCharacterSticker == false
-                        if (nanoBananaMode == NanoBananaMode.EDIT_IMAGE && !hasEditableMural) {
-                            fallbackCanvasBitmap = withContext(Dispatchers.Default) {
-                                GraffitiRenderer.createBitmap(config, width = 1200, height = 900, context = context)
-                            }
-                        }
-                    }
-                    NanoBananaAiStudioPage(
-                        uiState = nanoBananaUiState,
-                        isProSubscribed = isProSubscribed,
-                        hasPaidAccess = hasPaidAccess,
-                        wallet = wallet,
-                        currentCanvasBitmap = (nanoBananaUiState as? NanoBananaUiState.Success)
-                            ?.takeIf { !it.isCharacterSticker }?.bitmap
-                            ?: fallbackCanvasBitmap
-                            ?: (nanoBananaUiState as? NanoBananaUiState.Success)?.bitmap,
-                        onGenerateRequested = { prompt ->
-                            viewModel.generateNanoBananaArt(
-                                promptText = prompt,
-                                tagText = nanoBananaTagText.ifBlank { null },
-                                aspectRatio = nanoBananaAspectRatio
-                            )
-                        },
-                        onEditRequested = { inputBitmap, instruction ->
-                            viewModel.editNanoBananaArt(inputBitmap, instruction)
-                        },
-                        onApplyWallBackground = { bitmap ->
-                            viewModel.applyCustomWallBitmap(bitmap)
-                            scope.launch {
-                                snackbarHostState.showSnackbar("Wall Background applied! Switched to Wildstyle Studio.")
-                            }
-                            viewModel.setNavigationPage(AppNavigationPage.WILDSTYLE_STUDIO)
-                        },
-                        onSaveToGallery = { bitmap ->
-                            requirePaidAccess {
-                                viewModel.saveNanoBananaToGallery(context, bitmap) { success, msg ->
-                                    scope.launch { snackbarHostState.showSnackbar(msg) }
-                                    if (success) {
-                                        (context.findActivity() ?: MainActivity.getInstance())?.let { act -> viewModel.requestInAppReview(act) }
-                                    }
-                                }
-                            }
-                        },
-                        onShareArtwork = { bitmap, prompt ->
-                            requirePaidAccess {
-                                viewModel.shareNanoBananaArtwork(context, bitmap, prompt)
-                            }
-                        },
-                        onRequirePro = { openAiPaywall() },
-                        onGenerateCharacterRequested = { prompt, onSprayCan ->
-                            viewModel.generateCustomCharacterSticker(
-                                prompt = prompt,
-                                onSprayCan = onSprayCan,
-                                applyToPiece = false,
-                                onOutOfCredits = { openAiPaywall() }
-                            )
-                        },
-                        onApplyCharacterSticker = { bitmap, prompt ->
-                            viewModel.attachCharacterBitmapToPiece(bitmap, prompt)
-                            viewModel.setNavigationPage(AppNavigationPage.WILDSTYLE_STUDIO)
-                            scope.launch {
-                                snackbarHostState.showSnackbar("Character sticker added to your piece! 🎭")
-                            }
-                        },
-                        onReportAi = { surface, promptExcerpt, modelName ->
-                            activeAiReportRequest = Triple(surface, promptExcerpt, modelName)
-                        },
-                        selectedMascot = config.mascot,
-                        onSaveToBlackbook = { bitmap, prompt ->
-                            requirePaidAccess {
-                                viewModel.saveNanoBananaToBlackbook(bitmap, prompt) { success, msg ->
-                                    scope.launch { snackbarHostState.showSnackbar(msg) }
-                                    if (success) {
-                                        (context.findActivity() ?: MainActivity.getInstance())?.let { act -> viewModel.requestInAppReview(act) }
-                                    }
-                                }
-                            }
-                        },
-                        onGenerateStyledRequested = { prompt, style ->
-                            viewModel.generateNanoBananaArt(
-                                promptText = prompt,
-                                styleName = style.name,
-                                stylePrompt = style.prompt,
-                                tagText = nanoBananaTagText.ifBlank { null },
-                                aspectRatio = nanoBananaAspectRatio
-                            )
-                        },
-                        onGenerateWithOptions = { prompt, style, tagWord, ratio, sketchBmp ->
-                            viewModel.generateNanoBananaArt(
-                                promptText = prompt,
-                                styleName = style?.name,
-                                stylePrompt = style?.prompt,
-                                tagText = tagWord?.ifBlank { null },
-                                aspectRatio = ratio,
-                                sketchBitmap = sketchBmp
-                            )
-                        },
-                        sketchStrokes = nanoBananaSketchStrokes,
-                        canUndo = canUndoNanoBanana,
-                        canRedo = canRedoNanoBanana,
-                        onAddSketchStroke = { stroke -> viewModel.addNanoBananaSketchStroke(stroke) },
-                        onUndo = { viewModel.undoNanoBanana() },
-                        onRedo = { viewModel.redoNanoBanana() },
-                        onDeleteWork = { viewModel.deleteNanoBananaWork() },
-                        promptText = nanoBananaPrompt,
-                        onPromptChange = { prompt -> viewModel.updateNanoBananaPrompt(prompt) },
-                        selectedStyleId = nanoBananaSelectedStyleId,
-                        onSelectStyle = { style -> viewModel.selectNanoBananaStyle(style) },
-                        activeModeOverride = nanoBananaMode,
-                        onModeChange = { mode -> viewModel.setNanoBananaMode(mode) },
-                        aspectRatio = nanoBananaAspectRatio,
-                        onAspectRatioChange = { ratio -> viewModel.setNanoBananaAspectRatio(ratio) },
-                        tagText = nanoBananaTagText,
-                        onTagTextChange = { tag -> viewModel.updateNanoBananaTagText(tag) },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -1389,12 +1231,7 @@ fun GraffitiScreen(
             onDismiss = { showBlackbookSheet = false },
             onLoad = { item ->
                 viewModel.loadSaved(item)
-                val targetPage = if (item.fontStyleName == SavedGraffiti.FONT_STYLE_NANO_BANANA_AI) {
-                    AppNavigationPage.NANO_BANANA_AI
-                } else {
-                    AppNavigationPage.WILDSTYLE_STUDIO
-                }
-                viewModel.setNavigationPage(targetPage)
+                viewModel.setNavigationPage(AppNavigationPage.WILDSTYLE_STUDIO)
                 scope.launch {
                     snackbarHostState.showSnackbar("Loaded '${item.text}' from Blackbook")
                 }
@@ -1525,7 +1362,7 @@ fun GraffitiScreen(
                     viewModel.showRewardedAd(
                         activity = activity,
                         onRewardGranted = {
-                            val earnedMsg = "🍌 +1 AI Paint Can earned!"
+                            val earnedMsg = "🎨 +1 AI Paint Can earned!"
                             paywallStatusMessage = earnedMsg
                             scope.launch {
                                 snackbarHostState.showSnackbar(earnedMsg)

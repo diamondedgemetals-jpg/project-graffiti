@@ -9,7 +9,7 @@ import androidx.work.ListenableWorker
 import com.example.data.SavedGraffiti
 import com.example.model.AppNavigationPage
 import com.example.model.GraffitiConfig
-import com.example.model.NanoBananaPresets
+import com.example.model.WildstylePresets
 import com.google.android.engage.common.datamodel.GenericFeaturedEntity
 import com.google.android.engage.common.datamodel.Image
 import com.google.android.engage.common.datamodel.SignInCardEntity
@@ -93,13 +93,13 @@ class EngageIntegrationTest {
 
     @Test
     fun testItemToEntityConverterPresetToRecommendation() {
-        val preset = NanoBananaPresets.STYLES.first()
+        val preset = WildstylePresets.TEMPLATES.first()
         val article = ItemToEntityConverter.convertPresetToRecommendation(preset, context)
 
         assertNotNull("ArticleEntity must not be null", article)
         assertTrue("Entity ID must contain preset ID", article.entityId.toString().contains("preset_${preset.id}"))
         assertTrue("Title must contain preset name", article.title.toString().contains(preset.name))
-        assertTrue("Description must contain prompt", article.description.toString().contains(preset.prompt))
+        assertTrue("Description must contain description", article.description.toString().contains(preset.description))
         assertNotNull("Action URI must not be null", article.actionUri)
         assertTrue("Action URI must have graffiti scheme", article.actionUri.toString().startsWith("graffiti://studio"))
         assertTrue("Poster images must not be empty", article.posterImages.isNotEmpty())
@@ -109,17 +109,21 @@ class EngageIntegrationTest {
 
     @Test
     fun testItemToEntityConverterPresetAndWorkspaceToFeatured() {
-        val preset = NanoBananaPresets.STYLES.first()
+        val preset = WildstylePresets.TEMPLATES.first()
         val featured = ItemToEntityConverter.convertPresetToFeatured(preset, context)
 
         assertNotNull("GenericFeaturedEntity must not be null", featured)
         assertTrue("Entity ID must contain featured preset ID", featured.entityId.toString().contains("featured_${preset.id}"))
         assertTrue("Title must contain preset name", featured.title.toString().contains(preset.name))
-        assertTrue("Description must contain prompt", featured.description.toString().contains(preset.prompt))
+        assertTrue("Description must contain description", featured.description.toString().contains(preset.description))
         assertNotNull(featured.actionUri)
         assertTrue(featured.posterImages.isNotEmpty())
         assertValidEngageImage(featured.posterImages.first())
 
+        assertEquals(
+            listOf(AppNavigationPage.FREEHAND_CANVAS, AppNavigationPage.WILDSTYLE_STUDIO),
+            AppNavigationPage.entries
+        )
         for (page in AppNavigationPage.entries) {
             val workspaceEntity = ItemToEntityConverter.convertWorkspaceToFeatured(page, context)
             assertEquals("workspace_${page.name.lowercase()}", workspaceEntity.entityId.orNull())
@@ -172,11 +176,11 @@ class EngageIntegrationTest {
         assertNotNull("PublishFeaturedClusterRequest must not be null", request)
         assertNotNull("Featured cluster must not be null", request.featuredCluster)
         val entities = request.featuredCluster.entities
-        assertTrue("Featured cluster must contain all 3 creative workspaces + featured presets", entities.size >= 3)
+        assertTrue("Featured cluster must contain both creative workspaces + featured presets", entities.size >= 5)
         val entityIds = entities.mapNotNull { (it as? GenericFeaturedEntity)?.entityId?.orNull() }.toSet()
         assertTrue(entityIds.contains("workspace_freehand_canvas"))
         assertTrue(entityIds.contains("workspace_wildstyle_studio"))
-        assertTrue(entityIds.contains("workspace_nano_banana_ai"))
+        assertFalse(entityIds.any { it.contains("nano") })
     }
 
     @Test
@@ -234,7 +238,7 @@ class EngageIntegrationTest {
 
     @Test
     fun testEngagePosterImagesMatchBundledDrawablesAndEngageAspectRatios() {
-        for (preset in NanoBananaPresets.STYLES.take(5)) {
+        for (preset in WildstylePresets.TEMPLATES.take(5)) {
             val recImage = ItemToEntityConverter.convertPresetToRecommendation(preset, context).posterImages.first()
             assertValidEngageImage(recImage)
             val featImage = ItemToEntityConverter.convertPresetToFeatured(preset, context).posterImages.first()
@@ -300,6 +304,25 @@ class EngageIntegrationTest {
         assertEquals(
             EngageDeepLinkRoute.StudioPage(AppNavigationPage.WILDSTYLE_STUDIO, "BROOKLYN"),
             pageRoute
+        )
+
+        val appFunctionsStudioRoute = EngageDeepLinkRouter.parse(
+            Intent(Intent.ACTION_VIEW, Uri.parse("graffiti://studio"))
+        )
+        assertEquals(
+            EngageDeepLinkRoute.StudioPage(AppNavigationPage.WILDSTYLE_STUDIO, null),
+            appFunctionsStudioRoute
+        )
+
+        assertNull(
+            EngageDeepLinkRouter.parse(
+                Intent(Intent.ACTION_VIEW, Uri.parse("graffiti://studio?page=nano_banana"))
+            )
+        )
+        assertNull(
+            EngageDeepLinkRouter.parse(
+                Intent(Intent.ACTION_VIEW, Uri.parse("graffiti://studio?page=nano_banana_ai"))
+            )
         )
 
         val viewRoute = EngageDeepLinkRouter.dispatch(

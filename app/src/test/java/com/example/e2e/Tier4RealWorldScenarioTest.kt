@@ -109,25 +109,25 @@ class Tier4RealWorldScenarioTest {
     }
 
     // =========================================================================
-    // SCENARIO S3: Packout Pro subscriber reaches Nano Banana generation limit (F2, F4)
+    // SCENARIO S3: Packout Pro subscriber reaches AI generation limit (F2, F4)
     // =========================================================================
     @Test
-    fun s3_real_world_scenario_packout_pro_nano_banana_exhaustion_and_pro_plus_unlimited() {
+    fun s3_real_world_scenario_packout_pro_ai_exhaustion_and_pro_plus_unlimited() {
         val userTier = E2EContracts.TIER_PACKOUT_PRO
 
         // Step 1: User generates 1st through 5th AI graffiti pieces
         for (i in 0 until 5) {
-            assertTrue("Generation attempt #${i + 1} permitted under quota", E2EContracts.canGenerateNanoBanana(userTier, i))
+            assertTrue("Generation attempt #${i + 1} permitted under quota", E2EContracts.canGenerateAi(userTier, i))
         }
 
         // Step 2: 6th generation attempt at quota limit (used = 5) is BLOCKED
-        assertFalse("6th generation blocked when quota is 5", E2EContracts.canGenerateNanoBanana(userTier, 5))
+        assertFalse("6th generation blocked when quota is 5", E2EContracts.canGenerateAi(userTier, 5))
 
         // Step 3: Upgrade to Pro Plus unlocks unlimited generations
         val upgradedTier = E2EContracts.TIER_PRO_PLUS
-        assertTrue("6th generation permitted on Pro Plus", E2EContracts.canGenerateNanoBanana(upgradedTier, 5))
-        assertTrue("10th generation permitted on Pro Plus", E2EContracts.canGenerateNanoBanana(upgradedTier, 10))
-        assertTrue("100th generation permitted on Pro Plus", E2EContracts.canGenerateNanoBanana(upgradedTier, 100))
+        assertTrue("6th generation permitted on Pro Plus", E2EContracts.canGenerateAi(upgradedTier, 5))
+        assertTrue("10th generation permitted on Pro Plus", E2EContracts.canGenerateAi(upgradedTier, 10))
+        assertTrue("100th generation permitted on Pro Plus", E2EContracts.canGenerateAi(upgradedTier, 100))
     }
 
     // =========================================================================

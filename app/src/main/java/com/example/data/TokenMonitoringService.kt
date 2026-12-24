@@ -291,7 +291,7 @@ object TokenMonitoringService {
     fun recordTokenConsumption(
         context: Context,
         tokenKind: TokenKind,
-        source: String = "nano_banana_ai",
+        source: String = "gemini_ai",
         uid: String? = currentSignedInUidOrNull(),
         eventId: String = UUID.randomUUID().toString()
     ): TokenEvent {
@@ -301,7 +301,7 @@ object TokenMonitoringService {
             eventType = TokenEventType.TOKEN_CONSUME,
             tokenKind = tokenKind,
             delta = -1,
-            source = source.trim().ifBlank { "nano_banana_ai" }
+            source = source.trim().ifBlank { "gemini_ai" }
         )
         recordAndDispatch(context, event, uid)
         return event

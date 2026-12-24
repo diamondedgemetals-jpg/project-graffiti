@@ -79,10 +79,6 @@ object E2ETestHarness {
         File(projectRootDir, "app/src/main/java/com/example/ui/components/AdFreeInfoDialog.kt")
     }
 
-    val nanoBananaStudioPageFile: File by lazy {
-        File(projectRootDir, "app/src/main/java/com/example/ui/components/NanoBananaAiStudioPage.kt")
-    }
-
     val releaseUploadKeystoreFile: File by lazy {
         File(projectRootDir, "project-graffiti-upload.jks")
     }

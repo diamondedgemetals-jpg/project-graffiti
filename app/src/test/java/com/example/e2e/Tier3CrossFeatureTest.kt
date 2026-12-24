@@ -30,11 +30,11 @@ class Tier3CrossFeatureTest {
         get() = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun c1_test_tier_upgrade_free_to_packout_pro_unlocks_saving_and_nano_banana() {
+    fun c1_test_tier_upgrade_free_to_packout_pro_unlocks_saving_and_ai() {
         // Initial state: FREE
         var currentTier = E2EContracts.TIER_FREE
         assertFalse("Free: cannot save to Black Book", E2EContracts.canSaveToBlackbook(currentTier, 0))
-        assertFalse("Free: cannot generate Nano Banana", E2EContracts.canGenerateNanoBanana(currentTier, 0))
+        assertFalse("Free: cannot generate AI", E2EContracts.canGenerateAi(currentTier, 0))
         assertFalse("Free: ads are not removed", E2EContracts.isAdFree(currentTier))
         assertTrue("Free: VIP walls are locked", E2EContracts.isWallLocked(currentTier, 10))
 
@@ -47,7 +47,7 @@ class Tier3CrossFeatureTest {
 
         // Post-upgrade capabilities
         assertTrue("Packout Pro: can save first piece", E2EContracts.canSaveToBlackbook(currentTier, 0))
-        assertTrue("Packout Pro: can generate AI art under quota", E2EContracts.canGenerateNanoBanana(currentTier, 0))
+        assertTrue("Packout Pro: can generate AI art under quota", E2EContracts.canGenerateAi(currentTier, 0))
         assertFalse("Packout Pro: ads still enabled", E2EContracts.isAdFree(currentTier))
         assertTrue("Packout Pro: VIP walls remain locked", E2EContracts.isWallLocked(currentTier, 10))
     }
@@ -58,7 +58,7 @@ class Tier3CrossFeatureTest {
 
         // Packout Pro limits reached:
         assertFalse("Packout Pro: 4th save blocked at capacity 3", E2EContracts.canSaveToBlackbook(currentTier, 3))
-        assertFalse("Packout Pro: 6th AI gen blocked at quota 5", E2EContracts.canGenerateNanoBanana(currentTier, 5))
+        assertFalse("Packout Pro: 6th AI gen blocked at quota 5", E2EContracts.canGenerateAi(currentTier, 5))
         assertTrue("Packout Pro: VIP wall locked", E2EContracts.isWallLocked(currentTier, 10))
         assertFalse("Packout Pro: ads enabled", E2EContracts.isAdFree(currentTier))
 
@@ -72,8 +72,8 @@ class Tier3CrossFeatureTest {
         // Post-upgrade capabilities
         assertTrue("Pro Plus: 4th save now allowed", E2EContracts.canSaveToBlackbook(currentTier, 3))
         assertTrue("Pro Plus: 10th save allowed", E2EContracts.canSaveToBlackbook(currentTier, 10))
-        assertTrue("Pro Plus: 6th AI gen now allowed", E2EContracts.canGenerateNanoBanana(currentTier, 5))
-        assertTrue("Pro Plus: 50th AI gen allowed", E2EContracts.canGenerateNanoBanana(currentTier, 50))
+        assertTrue("Pro Plus: 6th AI gen now allowed", E2EContracts.canGenerateAi(currentTier, 5))
+        assertTrue("Pro Plus: 50th AI gen allowed", E2EContracts.canGenerateAi(currentTier, 50))
         assertFalse("Pro Plus: VIP wall now unlocked", E2EContracts.isWallLocked(currentTier, 10))
         assertTrue("Pro Plus: 100% ad-free", E2EContracts.isAdFree(currentTier))
     }
@@ -115,10 +115,10 @@ class Tier3CrossFeatureTest {
     }
 
     @Test
-    fun c5_test_nano_banana_exhaustion_triggers_paywall_upgrade_flow() {
+    fun c5_test_ai_exhaustion_triggers_paywall_upgrade_flow() {
         val tier = E2EContracts.TIER_PACKOUT_PRO
         val generationsUsed = 5
-        val canGenerate = E2EContracts.canGenerateNanoBanana(tier, generationsUsed)
+        val canGenerate = E2EContracts.canGenerateAi(tier, generationsUsed)
         assertFalse("Generation must be blocked when quota exhausted", canGenerate)
 
         val upgradePromptTarget = E2EContracts.TIER_PRO_PLUS
@@ -188,19 +188,19 @@ class Tier3CrossFeatureTest {
         // Write state before app restart
         prefs.edit()
             .putString("subscription_tier", E2EContracts.TIER_PACKOUT_PRO)
-            .putInt("nano_banana_generations_used", 3)
+            .putInt("ai_generations_used", 3)
             .commit()
 
         // Simulate app cold restart by reading back from persistent store
         val restoredTier = prefs.getString("subscription_tier", E2EContracts.TIER_FREE) ?: E2EContracts.TIER_FREE
-        val restoredGenerations = prefs.getInt("nano_banana_generations_used", 0)
+        val restoredGenerations = prefs.getInt("ai_generations_used", 0)
 
         assertEquals(E2EContracts.TIER_PACKOUT_PRO, restoredTier)
         assertEquals(3, restoredGenerations)
 
         // Re-evaluate business logic
         assertTrue("Should allow save after restart", E2EContracts.canSaveToBlackbook(restoredTier, 1))
-        assertTrue("Should allow generation after restart", E2EContracts.canGenerateNanoBanana(restoredTier, restoredGenerations))
+        assertTrue("Should allow generation after restart", E2EContracts.canGenerateAi(restoredTier, restoredGenerations))
         assertFalse("Should block ads removal after restart", E2EContracts.isAdFree(restoredTier))
 
         E2ETestHarness.cleanPrefs(prefs)

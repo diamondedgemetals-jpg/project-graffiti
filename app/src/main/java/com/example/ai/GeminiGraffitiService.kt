@@ -43,7 +43,9 @@ data class GeminiGraffitiDesign(
     val shadowDepth: Float = 18f,
     val highlights: Boolean = true,
     val drips: Boolean = true,
-    val splats: Boolean = true
+    val splats: Boolean = true,
+    val lean: Boolean = true,
+    val splatDensity: Int = 18
 ) {
     fun toGraffitiConfig(baseConfig: GraffitiConfig = GraffitiConfig()): GraffitiConfig {
         val wallIdx = GraffitiPalettes.WALLS.indexOfFirst { it.type == wallType }.coerceAtLeast(0)
@@ -57,11 +59,13 @@ data class GeminiGraffitiDesign(
             wallIndex = wallIdx,
             mascot = mascot,
             mascotPosition = mascotPosition,
-            outlineThickness = outlineThickness,
-            shadowDepth = shadowDepth,
+            outlineThickness = outlineThickness.coerceIn(6f, 30f),
+            shadowDepth = shadowDepth.coerceIn(6f, 36f),
             highlights = highlights,
             drips = drips,
-            splats = splats
+            splats = splats,
+            lean = lean,
+            splatDensity = splatDensity.coerceIn(0, 60)
         )
     }
 }
@@ -72,6 +76,11 @@ object GeminiGraffitiService {
     const val MODEL_FALLBACK = "gemini-2.5-flash"
     private val MODEL_CHAIN = listOf(MODEL, MODEL_FALLBACK)
     private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+
+    private const val GRAFFITI_SYSTEM_INSTRUCTION =
+        "You are an expert NYC and European wildstyle graffiti writer, lettering architect, and mural colorist. " +
+            "Design high-contrast, authentic street-art compositions using bold complementary fill/gradient/outline color pairings " +
+            "and matching wall textures. Always respond strictly with valid JSON matching the requested schema and no extra commentary."
 
     @Volatile
     var lastCallWasRealAi: Boolean = false
@@ -105,6 +114,9 @@ object GeminiGraffitiService {
             generationConfig = generationConfig {
                 temperature = temp
                 responseMimeType = "application/json"
+            },
+            systemInstruction = com.google.firebase.ai.type.content {
+                text(GRAFFITI_SYSTEM_INSTRUCTION)
             }
         )
     }
@@ -141,27 +153,44 @@ object GeminiGraffitiService {
             return@withContext Result.failure(AiServiceException("INVALID_BYOK_KEY", AI_UNAVAILABLE_MESSAGE))
         }
 
+        val fillPaletteGuide = GraffitiPalettes.FILLS.mapIndexed { idx, opt -> "$idx=${opt.name}" }.joinToString(", ")
+        val outlinePaletteGuide = GraffitiPalettes.OUTLINES.mapIndexed { idx, opt -> "$idx=${opt.name}" }.joinToString(", ")
+        val currentWall = GraffitiPalettes.WALLS.getOrNull(currentConfig.wallIndex)?.type?.name ?: "DARK_SLATE"
+
         val systemPrompt = """
-            You are an expert NYC and European legendary street graffiti artist and graphic designer.
-            Given a user prompt or theme, design custom graffiti graphics and return ONLY valid JSON matching this schema:
+            Design custom street graffiti graphics tailored to the user's request.
+            Current studio context (keep tagText if the user didn't ask to change it): tag="${currentConfig.text}", font=${currentConfig.fontStyle.name}, wall=$currentWall.
+
+            Available fill/gradient color indices:
+            $fillPaletteGuide
+
+            Available outline color indices:
+            $outlinePaletteGuide
+
+            Color pairing rules: pick high-contrast fill vs outline (e.g., bright fill with Black/Deep Purple/White keyline). Prefer rich gradients.
+            Font guide: DON_GRAFFITI (sharp aggressive wildstyle), SISTER_SPRAY (puffy bubble throwie), MOST_WASTED (thick throw-up with drips), URBAN_JUNGLE (slanted marker/Chicano handstyle).
+
+            Return ONLY valid JSON matching this schema:
             {
               "tagText": "1-8 uppercase characters max without spaces, e.g. BURNER, VIBE, PSYCHO, TOXIC",
               "styleTitle": "Creative graffiti name e.g. Toxic Subway Wholecar",
               "description": "Short 1-2 sentence description of the artwork style and aesthetic vibe",
-              "artistAdvice": "One pro graffiti aerosol spray tip for this specific piece",
+              "artistAdvice": "One pro graffiti aerosol spray tip (cap choice, distance, cutback, or 3D block technique)",
               "fontStyle": "One of: DON_GRAFFITI, SISTER_SPRAY, MOST_WASTED, URBAN_JUNGLE",
-              "fillColorIndex": 0 to 13 integer,
+              "fillColorIndex": integer 0 to ${GraffitiPalettes.FILLS.lastIndex},
               "isGradient": boolean,
-              "gradientColorIndex": 0 to 13 integer,
-              "outlineColorIndex": 0 to 8 integer,
-              "wallType": "One of: SUBWAY_CAR, DARK_ALLEY, ROLLUP_SHUTTER, FREIGHT_YARD, RED_BRICK, AGED_BRICK, ROOFTOP_SKYLINE, CYBER_NIGHT, BBOY_NYC_STREET, LA_ALLEY_PALMS, VENICE_BEACH_WALL",
+              "gradientColorIndex": integer 0 to ${GraffitiPalettes.FILLS.lastIndex},
+              "outlineColorIndex": integer 0 to ${GraffitiPalettes.OUTLINES.lastIndex},
+              "wallType": "One of: DARK_SLATE, SUBWAY_PURPLE, RED_BRICK, CLEAN_WHITE, DARK_ALLEY, CYBER_NIGHT, PHOTOREAL_ALLEY, SUBWAY_CAR, ROLLUP_SHUTTER, FREIGHT_TUNNEL, AGED_BRICK, ROOFTOP_SKYLINE, HIGHWAY_OVERPASS, FREIGHT_YARD, BBOY_NYC_STREET, LA_ALLEY_PALMS, BROOKLYN_ROOFTOP, SUBWAY_STATION_MTA, VENICE_BEACH_WALL, COMPTON_STREET, CYBERPUNK_WAREHOUSE, BIOMECH_FLORA, ANAMORPHIC_PORTAL, LIQUID_CHROME_LAVA, GLITCH_VHS_WALL, STAINED_GLASS_WALL",
               "mascot": "One of: SPRAY_CAN, ALLEY_RAT, MECH_BOT, ASTRO_CADET, STREET_BULLDOG, NONE",
               "mascotPosition": "One of: RIGHT, LEFT, TOP",
               "outlineThickness": number between 12 and 22,
               "shadowDepth": number between 14 and 26,
               "highlights": boolean,
               "drips": boolean,
-              "splats": boolean
+              "splats": boolean,
+              "lean": boolean,
+              "splatDensity": integer between 6 and 32
             }
         """.trimIndent()
         val fullPrompt = "$systemPrompt\n\nUser request: $userPrompt"
@@ -197,18 +226,18 @@ object GeminiGraffitiService {
                 Log.e(TAG, "AI failure [model=$modelName, code=$errorCode]: Firebase AI design response stopped", e)
                 Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
             } catch (e: FirebaseAIException) {
-                val errorCode = NanoBananaService.classifyFirebaseErrorCode(e)
+                val errorCode = GeminiAiSupport.classifyFirebaseErrorCode(e)
                 Log.e(TAG, "AI failure [model=$modelName, code=$errorCode]: ${e.message}", e)
                 Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
             } catch (t: Throwable) {
-                val errorCode = NanoBananaService.classifyFirebaseErrorCode(t)
+                val errorCode = GeminiAiSupport.classifyFirebaseErrorCode(t)
                 Log.e(TAG, "AI failure [model=$modelName, code=$errorCode]: ${t.message}", t)
                 Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
             }
             if (attempt.isSuccess) return@withContext attempt
             lastFailure = attempt
             val errorCode = (attempt.exceptionOrNull() as? AiServiceException)?.errorCode ?: "UNKNOWN"
-            if (!NanoBananaService.isRetryableModelError(errorCode) || idx == MODEL_CHAIN.lastIndex) {
+            if (!GeminiAiSupport.isRetryableModelError(errorCode) || idx == MODEL_CHAIN.lastIndex) {
                 return@withContext attempt
             }
         }
@@ -269,18 +298,18 @@ object GeminiGraffitiService {
                 Log.e(TAG, "AI failure [model=$modelName, code=$errorCode]: Firebase AI tags response stopped", e)
                 Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
             } catch (e: FirebaseAIException) {
-                val errorCode = NanoBananaService.classifyFirebaseErrorCode(e)
+                val errorCode = GeminiAiSupport.classifyFirebaseErrorCode(e)
                 Log.e(TAG, "AI failure [model=$modelName, code=$errorCode]: ${e.message}", e)
                 Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
             } catch (t: Throwable) {
-                val errorCode = NanoBananaService.classifyFirebaseErrorCode(t)
+                val errorCode = GeminiAiSupport.classifyFirebaseErrorCode(t)
                 Log.e(TAG, "AI failure [model=$modelName, code=$errorCode]: ${t.message}", t)
                 Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
             }
             if (attempt.isSuccess) return@withContext attempt
             lastFailure = attempt
             val errorCode = (attempt.exceptionOrNull() as? AiServiceException)?.errorCode ?: "UNKNOWN"
-            if (!NanoBananaService.isRetryableModelError(errorCode) || idx == MODEL_CHAIN.lastIndex) {
+            if (!GeminiAiSupport.isRetryableModelError(errorCode) || idx == MODEL_CHAIN.lastIndex) {
                 return@withContext attempt
             }
         }
@@ -292,6 +321,13 @@ object GeminiGraffitiService {
         for ((idx, modelName) in MODEL_CHAIN.withIndex()) {
             val attempt = try {
                 val requestJson = JSONObject().apply {
+                    put("systemInstruction", JSONObject().apply {
+                        put("parts", JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("text", GRAFFITI_SYSTEM_INSTRUCTION)
+                            })
+                        })
+                    })
                     val contents = JSONArray().apply {
                         put(JSONObject().apply {
                             val parts = JSONArray().apply {
@@ -334,7 +370,7 @@ object GeminiGraffitiService {
             if (attempt.isSuccess) return attempt
             lastFailure = attempt
             val errorCode = (attempt.exceptionOrNull() as? AiServiceException)?.errorCode ?: "UNKNOWN"
-            if (!NanoBananaService.isRetryableModelError(errorCode) || idx == MODEL_CHAIN.lastIndex) {
+            if (!GeminiAiSupport.isRetryableModelError(errorCode) || idx == MODEL_CHAIN.lastIndex) {
                 return attempt
             }
         }
@@ -384,7 +420,7 @@ object GeminiGraffitiService {
             if (attempt.isSuccess) return attempt
             lastFailure = attempt
             val errorCode = (attempt.exceptionOrNull() as? AiServiceException)?.errorCode ?: "UNKNOWN"
-            if (!NanoBananaService.isRetryableModelError(errorCode) || idx == MODEL_CHAIN.lastIndex) {
+            if (!GeminiAiSupport.isRetryableModelError(errorCode) || idx == MODEL_CHAIN.lastIndex) {
                 return attempt
             }
         }
@@ -528,18 +564,20 @@ object GeminiGraffitiService {
                 description = description,
                 artistAdvice = artistAdvice,
                 fontStyle = fontStyle,
-                fillColorIndex = json.optInt("fillColorIndex", 1),
+                fillColorIndex = json.optInt("fillColorIndex", 1).coerceIn(0, GraffitiPalettes.FILLS.lastIndex),
                 isGradient = json.optBoolean("isGradient", true),
-                gradientColorIndex = json.optInt("gradientColorIndex", 0),
-                outlineColorIndex = json.optInt("outlineColorIndex", 0),
+                gradientColorIndex = json.optInt("gradientColorIndex", 0).coerceIn(0, GraffitiPalettes.FILLS.lastIndex),
+                outlineColorIndex = json.optInt("outlineColorIndex", 0).coerceIn(0, GraffitiPalettes.OUTLINES.lastIndex),
                 wallType = wallType,
                 mascot = mascot,
                 mascotPosition = mascotPosition,
-                outlineThickness = json.optDouble("outlineThickness", 16.0).toFloat(),
-                shadowDepth = json.optDouble("shadowDepth", 18.0).toFloat(),
+                outlineThickness = json.optDouble("outlineThickness", 16.0).toFloat().coerceIn(6f, 30f),
+                shadowDepth = json.optDouble("shadowDepth", 18.0).toFloat().coerceIn(6f, 36f),
                 highlights = json.optBoolean("highlights", true),
                 drips = json.optBoolean("drips", true),
-                splats = json.optBoolean("splats", true)
+                splats = json.optBoolean("splats", true),
+                lean = json.optBoolean("lean", true),
+                splatDensity = json.optInt("splatDensity", 18).coerceIn(0, 60)
             )
         } catch (e: Exception) {
             Log.e(TAG, "Error parsing Gemini response JSON", e)

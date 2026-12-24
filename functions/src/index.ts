@@ -3,6 +3,7 @@ import { Firestore, getFirestore } from "firebase-admin/firestore";
 import { defineInt, defineString } from "firebase-functions/params";
 import { onInit, setGlobalOptions } from "firebase-functions/v2";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
+import { onMessagePublished } from "firebase-functions/v2/pubsub";
 import {
   ADMOB_PUBLISHER_ID,
   ANDROID_PACKAGE_NAME,
@@ -19,6 +20,13 @@ import {
   verifyPlayPurchaseHandler,
 } from "./handlers";
 import { createGooglePlayVerifier, googleAdMobSsvVerifier } from "./verifiers";
+import {
+  DEFAULT_CLOUD_EVENTS_TOPIC,
+  DEFAULT_PLAY_RTDN_TOPIC,
+  PlayRtdnNotification,
+  handlePlayRtdnEvent,
+  recordCloudEventAudit,
+} from "./pubsub";
 
 // V2 global runtime defaults: cost-parity with Gen 1 CPU allocation + bounded scale
 setGlobalOptions({
@@ -125,4 +133,39 @@ export const admobSsvCallback = onRequest(async (req, res) => {
   }
   const outcome = await admobSsvCallbackHandler(db, googleAdMobSsvVerifier, queryParams, Date.now(), handlerConfig);
   res.status(outcome.status).json({ ok: outcome.ok, message: outcome.message });
+});
+
+export const onGraffitiCloudEvent = onMessagePublished(DEFAULT_CLOUD_EVENTS_TOPIC, async (event) => {
+  const { db } = initRuntime();
+  const messageId = event.data.message.messageId || `fn_${Date.now()}`;
+  const raw = event.data.message.data
+    ? Buffer.from(event.data.message.data, "base64").toString("utf8")
+    : "{}";
+  let parsed: Record<string, unknown> = {};
+  try {
+    parsed = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    parsed = { raw };
+  }
+  await recordCloudEventAudit(db, `evt_${messageId}`, {
+    subscription: "cloud_functions_v2",
+    attributes: event.data.message.attributes ?? {},
+    data: parsed,
+    messageId,
+  });
+});
+
+export const onPlayRtdnEvent = onMessagePublished(DEFAULT_PLAY_RTDN_TOPIC, async (event) => {
+  const { db } = initRuntime();
+  const messageId = event.data.message.messageId || `rtdn_${Date.now()}`;
+  const raw = event.data.message.data
+    ? Buffer.from(event.data.message.data, "base64").toString("utf8")
+    : "{}";
+  let notification: PlayRtdnNotification = {};
+  try {
+    notification = JSON.parse(raw) as PlayRtdnNotification;
+  } catch {
+    notification = {};
+  }
+  await handlePlayRtdnEvent(db, notification, messageId);
 });

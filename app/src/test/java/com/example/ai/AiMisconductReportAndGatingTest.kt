@@ -35,9 +35,8 @@ import com.example.model.PlayStoreSkus
 import com.example.model.SubscriptionTier
 import com.example.model.UserWalletState
 import com.example.model.WallType
-import com.example.model.canSynthesizeNanoBanana
+import com.example.model.canGenerateAi
 import com.example.ui.GraffitiViewModel
-import com.example.ui.NanoBananaUiState
 import com.example.ui.TestGraffitiDao
 import com.example.ui.components.AiMisconductReportDialog
 import com.example.ui.components.CloudSyncDialog
@@ -46,7 +45,6 @@ import com.example.ui.components.FreehandDrawingCanvas
 import com.example.ui.components.GeminiGraffitiAiCard
 import com.example.ui.components.LegalDocsDialog
 import com.example.ui.components.LegalTab
-import com.example.ui.components.NanoBananaAiStudioPage
 import com.example.ui.components.ProSubscriptionDialog
 import com.example.ui.components.WildstyleStudioPage
 import com.google.firebase.FirebaseApp
@@ -301,71 +299,6 @@ class AiMisconductReportAndGatingTest {
     // =========================================================================
 
     @Test
-    fun r1_nanoBananaStudioPage_exposesReportAiForNonPayingUsersInMuralAndCharacterModesAndOutput() {
-        val reportedEvents = mutableListOf<Triple<AiReportSurface, String, String>>()
-        val sampleBmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-        val uiState = mutableStateOf<NanoBananaUiState>(NanoBananaUiState.Idle)
-
-        composeTestRule.setContent {
-            NanoBananaAiStudioPage(
-                uiState = uiState.value,
-                isProSubscribed = false,
-                hasPaidAccess = false,
-                wallet = UserWalletState(tier = SubscriptionTier.FREE, aiCredits = 0),
-                currentCanvasBitmap = null,
-                onGenerateRequested = {},
-                onEditRequested = { _, _ -> },
-                onApplyWallBackground = {},
-                onSaveToGallery = {},
-                onShareArtwork = { _, _ -> },
-                onRequirePro = {},
-                onReportAi = { surface, prompt, model ->
-                    reportedEvents.add(Triple(surface, prompt, model))
-                }
-            )
-        }
-
-        // Non-paying user sees locked AI studio CTA, yet Report AI button is visible and enabled
-        composeTestRule.onNodeWithTag("btn_synthesize_nano_banana")
-            .performScrollTo()
-            .assertIsDisplayed()
-            .assertTextContains("LOCK", substring = true, ignoreCase = true)
-
-        composeTestRule.onNodeWithTag("btn_report_nano_banana_ai")
-            .performScrollTo()
-            .assertIsDisplayed()
-            .assertIsEnabled()
-            .performClick()
-        assertEquals(AiReportSurface.AI_MURAL, reportedEvents.last().first)
-
-        // Switch to Character Sticker tab -> Report AI maps to CUSTOM_CHARACTER_STICKER
-        composeTestRule.onNodeWithTag("tab_nano_banana_character")
-            .performScrollTo()
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("btn_report_nano_banana_ai")
-            .performScrollTo()
-            .performClick()
-        assertEquals(AiReportSurface.CUSTOM_CHARACTER_STICKER, reportedEvents.last().first)
-
-        // When Success artwork is displayed, output Report button is visible and forwards prompt
-        uiState.value = NanoBananaUiState.Success(
-            bitmap = sampleBmp,
-            prompt = "Offensive test sticker prompt",
-            isCharacterSticker = true
-        )
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("btn_report_nano_banana_output")
-            .performScrollTo()
-            .assertIsDisplayed()
-            .performClick()
-        assertEquals(AiReportSurface.CUSTOM_CHARACTER_STICKER, reportedEvents.last().first)
-        assertEquals("Offensive test sticker prompt", reportedEvents.last().second)
-    }
-
-    @Test
     @Config(qualifiers = "w320dp-h640dp-port-xhdpi")
     fun r1_geminiGraffitiAiCard_320dpViewport_exposesReportButtonsForNonPayingUsers() {
         val reportedSurfaces = mutableListOf<AiReportSurface>()
@@ -501,7 +434,7 @@ class AiMisconductReportAndGatingTest {
         assertEquals(0, freshVm.wallet.value.aiCredits)
         assertFalse(freshVm.hasPaidAccess.value)
         assertFalse(freshVm.canSaveToBlackbook())
-        assertFalse(freshVm.canGenerateNanoBanana())
+        assertFalse(freshVm.canGenerateAi())
 
         // 2. Upgraded v3.18.8 install: legacy wallet_ai_credits = 3 persisted on disk WITHOUT any paid purchase!
         // EntitlementIntegrityVerifier migrates <= 3 non-privileged legacy credits to freeTokens (never paidTopUpCredits).
@@ -520,18 +453,10 @@ class AiMisconductReportAndGatingTest {
         assertFalse("Legacy 3 credits without purchase must NOT set isAdFree", upgradedVm.isAdFree.value)
 
         // Fresh install blocks all AI endpoints with PAYMENT_REQUIRED
-        assertFalse(freshVm.canGenerateNanoBanana())
-        assertEquals("PAYMENT_REQUIRED", canSynthesizeNanoBanana(freshVm.wallet.value).reason)
-
-        freshVm.generateNanoBananaArt("Neon subway mural")
-        assertTrue(freshVm.nanoBananaUiState.value is NanoBananaUiState.Error)
-
-        freshVm.generateNanoBananaArt("")
-        assertTrue(freshVm.nanoBananaUiState.value is NanoBananaUiState.Error)
+        assertFalse(freshVm.canGenerateAi())
+        assertEquals("PAYMENT_REQUIRED", canGenerateAi(freshVm.wallet.value).reason)
 
         val testBmp = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
-        freshVm.editNanoBananaArt(testBmp, "")
-        assertTrue(freshVm.nanoBananaUiState.value is NanoBananaUiState.Error)
 
         var charBlocked = false
         freshVm.generateCustomCharacterSticker(prompt = "\"\"", onOutOfCredits = { charBlocked = true })
@@ -578,10 +503,6 @@ class AiMisconductReportAndGatingTest {
         var saveDrawnBlackbookOk: Boolean? = null
         upgradedVm.saveDrawnToBlackbook("Sketch", WallType.RED_BRICK) { ok, _ -> saveDrawnBlackbookOk = ok }
         assertEquals(false, saveDrawnBlackbookOk)
-
-        var saveAiGalleryOk: Boolean? = null
-        upgradedVm.saveNanoBananaToGallery(context, testBmp) { ok, _ -> saveAiGalleryOk = ok }
-        assertEquals(false, saveAiGalleryOk)
 
         // R5: Rewarded ad grants +1 free spray can token to non-paying user, NEVER unlocks save/export/FLAG_SECURE
         RewardedAdManager.isDebugOverrideForTest = true
@@ -671,7 +592,7 @@ class AiMisconductReportAndGatingTest {
 
             assertTrue("$skuId must unlock hasPaidAccess synchronously", vm.hasPaidAccess.value)
             assertEquals("$skuId must grant $expectedCredits credits", expectedCredits, vm.wallet.value.aiCredits)
-            assertTrue("$skuId must allow AI synthesis", canSynthesizeNanoBanana(vm.wallet.value).allowed)
+            assertTrue("$skuId must allow AI synthesis", canGenerateAi(vm.wallet.value).allowed)
             assertTrue("$skuId must unlock Blackbook saving", vm.canSaveToBlackbook())
 
             var blackbookSaved = false
@@ -740,7 +661,7 @@ class AiMisconductReportAndGatingTest {
             )
 
             repeat(50) {
-                liveVm.recordNanoBananaGenerationUsed()
+                liveVm.recordAiGenerationUsed()
             }
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             assertEquals(0, liveVm.wallet.value.paidTopUpCredits)

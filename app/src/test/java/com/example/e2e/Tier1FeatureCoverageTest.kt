@@ -172,40 +172,40 @@ class Tier1FeatureCoverageTest {
     }
 
     // =========================================================================
-    // FEATURE 4: Nano Banana Quotas (R2)
+    // FEATURE 4: AI Generation Quotas (R2)
     // =========================================================================
 
     @Test
-    fun f4_test1_nano_banana_free_tier_cannot_generate() {
-        val canGen = E2EContracts.canGenerateNanoBanana(E2EContracts.TIER_FREE, generationsUsed = 0)
-        assertFalse("Free tier cannot generate Nano Banana AI art", canGen)
+    fun f4_test1_ai_free_tier_cannot_generate() {
+        val canGen = E2EContracts.canGenerateAi(E2EContracts.TIER_FREE, generationsUsed = 0)
+        assertFalse("Free tier cannot generate AI art", canGen)
     }
 
     @Test
-    fun f4_test2_nano_banana_packout_pro_allows_under_quota() {
+    fun f4_test2_ai_packout_pro_allows_under_quota() {
         for (used in 0 until 5) {
-            assertTrue("Packout Pro must allow generation when used is $used", E2EContracts.canGenerateNanoBanana(E2EContracts.TIER_PACKOUT_PRO, used))
+            assertTrue("Packout Pro must allow generation when used is $used", E2EContracts.canGenerateAi(E2EContracts.TIER_PACKOUT_PRO, used))
         }
     }
 
     @Test
-    fun f4_test3_nano_banana_packout_pro_blocks_at_quota_limit() {
-        val canGen = E2EContracts.canGenerateNanoBanana(E2EContracts.TIER_PACKOUT_PRO, generationsUsed = 5)
+    fun f4_test3_ai_packout_pro_blocks_at_quota_limit() {
+        val canGen = E2EContracts.canGenerateAi(E2EContracts.TIER_PACKOUT_PRO, generationsUsed = 5)
         assertFalse("Packout Pro must block generation when quota of 5 is reached", canGen)
     }
 
     @Test
-    fun f4_test4_nano_banana_pro_plus_unlimited_generations() {
-        assertTrue(E2EContracts.canGenerateNanoBanana(E2EContracts.TIER_PRO_PLUS, generationsUsed = 0))
-        assertTrue(E2EContracts.canGenerateNanoBanana(E2EContracts.TIER_PRO_PLUS, generationsUsed = 5))
-        assertTrue(E2EContracts.canGenerateNanoBanana(E2EContracts.TIER_PRO_PLUS, generationsUsed = 25))
+    fun f4_test4_ai_pro_plus_unlimited_generations() {
+        assertTrue(E2EContracts.canGenerateAi(E2EContracts.TIER_PRO_PLUS, generationsUsed = 0))
+        assertTrue(E2EContracts.canGenerateAi(E2EContracts.TIER_PRO_PLUS, generationsUsed = 5))
+        assertTrue(E2EContracts.canGenerateAi(E2EContracts.TIER_PRO_PLUS, generationsUsed = 25))
     }
 
     @Test
-    fun f4_test5_nano_banana_quota_persistence() {
+    fun f4_test5_ai_quota_persistence() {
         val prefs = E2ETestHarness.getTestPrefs()
-        prefs.edit().putInt("nano_banana_generations_used", 3).commit()
-        val retrieved = prefs.getInt("nano_banana_generations_used", 0)
+        prefs.edit().putInt("ai_generations_used", 3).commit()
+        val retrieved = prefs.getInt("ai_generations_used", 0)
         assertEquals(3, retrieved)
         E2ETestHarness.cleanPrefs(prefs)
     }

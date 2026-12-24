@@ -61,9 +61,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.AI_UNAVAILABLE_MESSAGE
 import com.example.ai.AiReportSurface
+import com.example.ai.GeminiCharacterStickerService
 import com.example.ai.GeminiGraffitiDesign
 import com.example.ai.GeminiGraffitiService
-import com.example.ai.NanoBananaService
 import com.example.model.GraffitiConfig
 import com.example.model.UserWalletState
 import kotlinx.coroutines.CancellationException
@@ -201,7 +201,7 @@ fun GeminiGraffitiAiCard(
                             text = when {
                                 !wallet.hasPaidAccess -> "🔒 AI LOCKED"
                                 wallet.canUseByok -> "🔑 ∞ AI"
-                                wallet.aiCredits > 0 -> "🍌 ${wallet.aiCredits} AI"
+                                wallet.aiCredits > 0 -> "✨ ${wallet.aiCredits} AI"
                                 else -> "🔒 0 LEFT"
                             },
                             fontSize = 8.5.sp,
@@ -611,7 +611,7 @@ fun GeminiGraffitiAiCard(
                                     scope.launch {
                                         isLocalGeneratingCharacter = true
                                         try {
-                                            val res = NanoBananaService.generateCharacterSticker(charPrompt, onSprayCan)
+                                            val res = GeminiCharacterStickerService.generateCharacterSticker(charPrompt, onSprayCan)
                                             res.onSuccess {
                                                 characterStatus = "Character sticker generated!"
                                             }.onFailure {
@@ -686,7 +686,7 @@ fun GeminiGraffitiAiCard(
                             onReportAi(
                                 AiReportSurface.CUSTOM_CHARACTER_STICKER,
                                 userPrompt,
-                                NanoBananaService.MODEL_NAME
+                                GeminiCharacterStickerService.MODEL_NAME
                             )
                         },
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF6B8A)),

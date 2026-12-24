@@ -279,7 +279,7 @@ private fun BlackbookItem(
     val dateStr = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(item.createdAt))
     val fillColor = GraffitiPalettes.FILLS.getOrElse(item.fillColorIndex) { GraffitiPalettes.FILLS[0] }.color
     val outlineColor = GraffitiPalettes.OUTLINES.getOrElse(item.outlineColorIndex) { GraffitiPalettes.OUTLINES[0] }.color
-    val isNanoBananaAi = item.fontStyleName == SavedGraffiti.FONT_STYLE_NANO_BANANA_AI
+    val isSavedAiArtwork = item.extractAiImageFileName() != null
 
     Card(
         colors = CardDefaults.cardColors(containerColor = Color(0xFF1E212E)),
@@ -319,7 +319,7 @@ private fun BlackbookItem(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (isNanoBananaAi) {
+                    if (isSavedAiArtwork) {
                         Card(
                             colors = CardDefaults.cardColors(containerColor = Color(0xFF2D2512)),
                             shape = RoundedCornerShape(4.dp),
@@ -328,7 +328,7 @@ private fun BlackbookItem(
                                 .testTag("badge_blackbook_ai_${item.id}")
                         ) {
                             Text(
-                                text = "🍌 AI",
+                                text = "🖼️ AI",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Black,
                                 color = Color(0xFFFFDC00),
@@ -338,7 +338,7 @@ private fun BlackbookItem(
                     }
                 }
                 Text(
-                    text = if (isNanoBananaAi) "Nano Banana AI • $dateStr" else "${item.fontStyleName} • $dateStr",
+                    text = if (isSavedAiArtwork) "Saved AI Artwork • $dateStr" else "${item.fontStyleName} • $dateStr",
                     fontSize = 11.sp,
                     color = Color(0xFF7E8498),
                     maxLines = 1,

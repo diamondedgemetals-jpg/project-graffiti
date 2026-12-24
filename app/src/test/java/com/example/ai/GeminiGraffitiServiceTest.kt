@@ -137,4 +137,34 @@ class GeminiGraffitiServiceTest {
         assertEquals(WallType.AGED_BRICK, legacyParsed!!.wallType)
         assertEquals(MascotPosition.LEFT, legacyParsed.mascotPosition)
     }
+
+    @Test
+    fun testParseDesignObjectJsonClampsPaletteAndAppliesLeanAndSplatDensity() {
+        val json = """
+            {
+              "tagText": "HYPER",
+              "fillColorIndex": 99,
+              "gradientColorIndex": -5,
+              "outlineColorIndex": 42,
+              "wallType": "CYBERPUNK_WAREHOUSE",
+              "outlineThickness": 120,
+              "shadowDepth": 1,
+              "lean": false,
+              "splatDensity": 150
+            }
+        """.trimIndent()
+        val parsed = GeminiGraffitiService.parseDesignObjectJson(json)
+        assertNotNull(parsed)
+        assertEquals(WallType.CYBERPUNK_WAREHOUSE, parsed!!.wallType)
+        assertFalse(parsed.lean)
+        assertEquals(60, parsed.splatDensity)
+        assertEquals(30f, parsed.outlineThickness, 0.01f)
+        assertEquals(6f, parsed.shadowDepth, 0.01f)
+        val cfg = parsed.toGraffitiConfig()
+        assertFalse(cfg.lean)
+        assertEquals(60, cfg.splatDensity)
+        assertTrue(cfg.fillColorIndex in com.example.model.GraffitiPalettes.FILLS.indices)
+        assertTrue(cfg.gradientColorIndex in com.example.model.GraffitiPalettes.FILLS.indices)
+        assertTrue(cfg.outlineColorIndex in com.example.model.GraffitiPalettes.OUTLINES.indices)
+    }
 }

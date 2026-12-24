@@ -35,8 +35,8 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.ads.RewardedAdManager
 import com.example.ai.AI_UNAVAILABLE_MESSAGE
+import com.example.ai.GeminiCharacterStickerService
 import com.example.ai.GeminiGraffitiService
-import com.example.ai.NanoBananaService
 import com.example.billing.EntitlementIntegrityVerifier
 import com.example.data.GraffitiDatabase
 import com.example.data.GraffitiRepository
@@ -128,7 +128,7 @@ class CharacterStickerAndStrictCapTest {
         TokenMonitoringService.resetForTest(context)
         GraffitiRenderer.customBackgroundBitmap = null
         CharacterBitmapStore.clearMemory()
-        NanoBananaService.lastGenerationWasRealAi = false
+        GeminiCharacterStickerService.lastGenerationWasRealAi = false
         GeminiGraffitiService.lastCallWasRealAi = false
         Snapshot.sendApplyNotifications()
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
@@ -145,9 +145,9 @@ class CharacterStickerAndStrictCapTest {
 
     @Test
     fun testGenerateCharacterStickerFailsWithoutSilentFallbackAndResetsRealAiFlag() = runBlocking {
-        NanoBananaService.lastGenerationWasRealAi = true
+        GeminiCharacterStickerService.lastGenerationWasRealAi = true
 
-        val res = NanoBananaService.generateCharacterSticker(
+        val res = GeminiCharacterStickerService.generateCharacterSticker(
             characterPrompt = "I want a rifle bullet with legs, cartoon-like, with a bandana on",
             onSprayCan = true,
             customApiKey = "short_key"
@@ -156,7 +156,7 @@ class CharacterStickerAndStrictCapTest {
         assertEquals(AI_UNAVAILABLE_MESSAGE, res.exceptionOrNull()?.message)
         assertFalse(
             "Failed character sticker generation must reset lastGenerationWasRealAi = false",
-            NanoBananaService.lastGenerationWasRealAi
+            GeminiCharacterStickerService.lastGenerationWasRealAi
         )
     }
 
@@ -173,7 +173,7 @@ class CharacterStickerAndStrictCapTest {
         }
         c.drawRect(25f, 25f, 75f, 75f, blackPaint)
 
-        val knocked = NanoBananaService.knockoutSolidBackgroundToTransparent(src)
+        val knocked = GeminiCharacterStickerService.knockoutSolidBackgroundToTransparent(src)
         assertEquals("Exterior corner (0,0) white must become transparent", 0, AndroidColor.alpha(knocked.getPixel(0, 0)))
         assertEquals("Exterior border (10,10) must become transparent", 0, AndroidColor.alpha(knocked.getPixel(10, 10)))
         assertEquals("Interior enclosed white (50,50) must remain opaque", 255, AndroidColor.alpha(knocked.getPixel(50, 50)))
@@ -237,12 +237,14 @@ class CharacterStickerAndStrictCapTest {
         assertFalse(viewModel.hasPaidAccess.value)
 
         var nonPayingBlockedChar = false
+        var nonPayingCharOk = true
         viewModel.generateCustomCharacterSticker(
             prompt = "rifle bullet with legs",
-            onOutOfCredits = { nonPayingBlockedChar = true }
+            onOutOfCredits = { nonPayingBlockedChar = true },
+            onComplete = { ok, _ -> nonPayingCharOk = ok }
         )
         assertTrue(nonPayingBlockedChar)
-        assertTrue(viewModel.nanoBananaUiState.value is NanoBananaUiState.Error)
+        assertFalse(nonPayingCharOk)
 
         var nonPayingBlockedDesign = false
         viewModel.generateGeminiDesignWithCap("Toxic neon", onOutOfCredits = { nonPayingBlockedDesign = true }) {}
@@ -314,21 +316,23 @@ class CharacterStickerAndStrictCapTest {
         }
 
         // Simulate 3 successful generations deducting 3 -> 2 -> 1 -> 0
-        paidVm.recordNanoBananaGenerationUsed()
+        paidVm.recordAiGenerationUsed()
         assertEquals(2, paidVm.wallet.value.aiCredits)
-        paidVm.recordNanoBananaGenerationUsed()
+        paidVm.recordAiGenerationUsed()
         assertEquals(1, paidVm.wallet.value.aiCredits)
-        paidVm.recordNanoBananaGenerationUsed()
+        paidVm.recordAiGenerationUsed()
         assertEquals(0, paidVm.wallet.value.aiCredits)
 
         // 4th attempt MUST be blocked across all AI paths
         var blockedChar = false
+        var blockedCharOk = true
         paidVm.generateCustomCharacterSticker(
             prompt = "cyber skull",
-            onOutOfCredits = { blockedChar = true }
+            onOutOfCredits = { blockedChar = true },
+            onComplete = { ok, _ -> blockedCharOk = ok }
         )
         assertTrue("4th character sticker must trigger out-of-credits callback", blockedChar)
-        assertTrue(paidVm.nanoBananaUiState.value is NanoBananaUiState.Error)
+        assertFalse(blockedCharOk)
 
         var blockedGemini = false
         paidVm.generateGeminiDesignWithCap(
@@ -343,9 +347,6 @@ class CharacterStickerAndStrictCapTest {
             onOutOfCredits = { blockedTags = true }
         ) {}
         assertTrue("4th Gemini tag call must trigger out-of-credits callback", blockedTags)
-
-        paidVm.generateNanoBananaArt("NYC mural")
-        assertTrue(paidVm.nanoBananaUiState.value is NanoBananaUiState.Error)
 
         // Paid refill restores synthesis
         val refilled = applySkuPurchase(paidVm.wallet.value, PlayStoreSkus.REFILL_50.skuId)
@@ -754,7 +755,7 @@ class CharacterStickerAndStrictCapTest {
         // Single #FFFFFF corner artifact at (0, 0); other 3 corners remain #C0C0C0
         src.setPixel(0, 0, AndroidColor.WHITE)
 
-        val knocked = NanoBananaService.knockoutSolidBackgroundToTransparent(src)
+        val knocked = GeminiCharacterStickerService.knockoutSolidBackgroundToTransparent(src)
 
         assertEquals("Exterior #C0C0C0 at (1, 0) must be knocked out", 0, AndroidColor.alpha(knocked.getPixel(1, 0)))
         assertEquals("Exterior #C0C0C0 at (99, 0) must be knocked out", 0, AndroidColor.alpha(knocked.getPixel(99, 0)))
@@ -907,14 +908,16 @@ class CharacterStickerAndStrictCapTest {
     fun testQuoteOnlyPromptDoesNotConsumeAiCreditInGenerateCustomCharacterSticker() {
         // Non-paying user must be blocked even on quote-only prompt
         var nonPayingBlocked = false
+        var nonPayingOk = true
         viewModel.generateCustomCharacterSticker(
             prompt = "\"\"",
             onSprayCan = false,
             applyToPiece = true,
-            onOutOfCredits = { nonPayingBlocked = true }
+            onOutOfCredits = { nonPayingBlocked = true },
+            onComplete = { ok, _ -> nonPayingOk = ok }
         )
         assertTrue("Non-paying user must be blocked even on quote-only prompt", nonPayingBlocked)
-        assertTrue(viewModel.nanoBananaUiState.value is NanoBananaUiState.Error)
+        assertFalse(nonPayingOk)
 
         // Paid user with 3 credits gets AI_UNAVAILABLE_MESSAGE without credit consumption
         val paidVm = createPaidViewModelWithCredits(3)

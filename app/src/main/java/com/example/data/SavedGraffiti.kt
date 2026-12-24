@@ -255,7 +255,6 @@ data class SavedGraffiti(
     }
 
     companion object {
-        const val FONT_STYLE_NANO_BANANA_AI = "NANO_BANANA_AI"
         const val EXTRA_KEY_AI_IMAGE_FILE_NAME = "aiImageFileName"
 
         private fun JSONObject.optFiniteFloat(key: String, fallback: Float): Float {
@@ -374,39 +373,6 @@ data class SavedGraffiti(
                 splatSeed = config.splatSeed,
                 splatDensity = config.splatDensity,
                 extraConfigJson = serializeExtraConfig(config)
-            )
-        }
-
-        fun forNanoBananaAi(
-            title: String,
-            prompt: String,
-            imageFileName: String,
-            wallIndex: Int = 0
-        ): SavedGraffiti {
-            val safeFileName = File(imageFileName).name
-            val cleanTitle = title.trim().ifBlank { "Nano Banana AI Art" }.take(60)
-            val cleanText = prompt.trim().ifBlank { cleanTitle }.take(60)
-            val extraJson = JSONObject().apply {
-                put(EXTRA_KEY_AI_IMAGE_FILE_NAME, safeFileName)
-            }.toString()
-            return SavedGraffiti(
-                title = cleanTitle,
-                text = cleanText,
-                fillColorIndex = 2,
-                isGradient = true,
-                gradientColorIndex = 0,
-                outlineColorIndex = 1,
-                wallIndex = wallIndex,
-                lean = false,
-                splats = false,
-                drips = false,
-                highlights = false,
-                fontStyleName = FONT_STYLE_NANO_BANANA_AI,
-                outlineThickness = 14f,
-                shadowDepth = 16f,
-                splatSeed = 42,
-                splatDensity = 12,
-                extraConfigJson = extraJson
             )
         }
     }

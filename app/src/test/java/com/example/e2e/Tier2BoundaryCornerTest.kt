@@ -188,34 +188,34 @@ class Tier2BoundaryCornerTest {
     }
 
     // =========================================================================
-    // CATEGORY B4: Nano Banana AI Quota Boundaries (0, 1, 4, 5, 6, 100)
+    // CATEGORY B4: AI Generation Quota Boundaries (0, 1, 4, 5, 6, 100)
     // =========================================================================
 
     @Test
     fun b4_test1_quota_zero_used_boundary() {
-        assertTrue("PACKOUT_PRO allows 1st generation at 0 used", E2EContracts.canGenerateNanoBanana(E2EContracts.TIER_PACKOUT_PRO, 0))
+        assertTrue("PACKOUT_PRO allows 1st generation at 0 used", E2EContracts.canGenerateAi(E2EContracts.TIER_PACKOUT_PRO, 0))
     }
 
     @Test
     fun b4_test2_quota_four_used_boundary() {
-        assertTrue("PACKOUT_PRO allows 5th generation at 4 used", E2EContracts.canGenerateNanoBanana(E2EContracts.TIER_PACKOUT_PRO, 4))
+        assertTrue("PACKOUT_PRO allows 5th generation at 4 used", E2EContracts.canGenerateAi(E2EContracts.TIER_PACKOUT_PRO, 4))
     }
 
     @Test
     fun b4_test3_quota_exact_five_used_boundary() {
-        assertFalse("PACKOUT_PRO blocks 6th generation when 5 are used", E2EContracts.canGenerateNanoBanana(E2EContracts.TIER_PACKOUT_PRO, 5))
+        assertFalse("PACKOUT_PRO blocks 6th generation when 5 are used", E2EContracts.canGenerateAi(E2EContracts.TIER_PACKOUT_PRO, 5))
     }
 
     @Test
     fun b4_test4_quota_six_used_overflow_boundary() {
-        assertFalse("PACKOUT_PRO strictly blocks generation when 6 are used", E2EContracts.canGenerateNanoBanana(E2EContracts.TIER_PACKOUT_PRO, 6))
+        assertFalse("PACKOUT_PRO strictly blocks generation when 6 are used", E2EContracts.canGenerateAi(E2EContracts.TIER_PACKOUT_PRO, 6))
     }
 
     @Test
     fun b4_test5_pro_plus_at_quota_boundary_unaffected() {
-        assertTrue("PRO_PLUS allowed at 5", E2EContracts.canGenerateNanoBanana(E2EContracts.TIER_PRO_PLUS, 5))
-        assertTrue("PRO_PLUS allowed at 6", E2EContracts.canGenerateNanoBanana(E2EContracts.TIER_PRO_PLUS, 6))
-        assertTrue("PRO_PLUS allowed at 100", E2EContracts.canGenerateNanoBanana(E2EContracts.TIER_PRO_PLUS, 100))
+        assertTrue("PRO_PLUS allowed at 5", E2EContracts.canGenerateAi(E2EContracts.TIER_PRO_PLUS, 5))
+        assertTrue("PRO_PLUS allowed at 6", E2EContracts.canGenerateAi(E2EContracts.TIER_PRO_PLUS, 6))
+        assertTrue("PRO_PLUS allowed at 100", E2EContracts.canGenerateAi(E2EContracts.TIER_PRO_PLUS, 100))
     }
 
     @Test
@@ -223,7 +223,7 @@ class Tier2BoundaryCornerTest {
         val rawUsed = -1
         val normalizedUsed = maxOf(0, rawUsed)
         assertEquals(0, normalizedUsed)
-        assertTrue(E2EContracts.canGenerateNanoBanana(E2EContracts.TIER_PACKOUT_PRO, normalizedUsed))
+        assertTrue(E2EContracts.canGenerateAi(E2EContracts.TIER_PACKOUT_PRO, normalizedUsed))
     }
 
     // =========================================================================

@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.AI_UNAVAILABLE_MESSAGE
-import com.example.ai.NanoBananaService
+import com.example.ai.GeminiCharacterStickerService
 import com.example.data.GraffitiRepository
 import com.example.engine.GraffitiRenderer
 import com.example.model.GraffitiPalettes
@@ -15,7 +15,7 @@ import com.example.model.SubscriptionTier
 import com.example.model.UserWalletState
 import com.example.model.WallType
 import com.example.model.applySkuPurchase
-import com.example.model.canSynthesizeNanoBanana
+import com.example.model.canGenerateAi
 import com.example.model.deductOneAiCredit
 import com.example.model.grantRewardedCredit
 import kotlinx.coroutines.runBlocking
@@ -33,10 +33,9 @@ import org.robolectric.annotation.Config
  * Empirical Challenger Test Suite for Milestone 1.
  * Adversarially verifies:
  * 1. Credit accounting across boundaries (0 credits, overflows, sequential refills, AdMob rewards, BYOK bypass).
- * 2. Atomic credit deduction guarantees (verifying credit NEVER decreases when real AI fails or returns procedural fallback).
- * 3. Bug hunt: Does NanoBananaService.editImage fail to reset lastGenerationWasRealAi to false on procedural fallback?
- * 4. Tool gating across Free, Street King, and All-City Legend tiers.
- * 5. Watermarking compliance on Free tier vs Lifetime tiers.
+ * 2. Atomic credit deduction guarantees (verifying credit NEVER decreases when real AI fails).
+ * 3. Tool gating across Free, Street King, and All-City Legend tiers.
+ * 4. Watermarking compliance on Free tier vs Lifetime tiers.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -77,7 +76,7 @@ class Milestone1EmpiricalChallengerTest {
     fun challenge01_zeroCreditBoundaryAndClamping() {
         // Non-paying user at 0 credits gets PAYMENT_REQUIRED
         val nonPaying = UserWalletState(tier = SubscriptionTier.FREE, aiCredits = 0)
-        val nonPayingCheck = canSynthesizeNanoBanana(nonPaying)
+        val nonPayingCheck = canGenerateAi(nonPaying)
         assertFalse("Non-paying user must be blocked", nonPayingCheck.allowed)
         assertEquals("PAYMENT_REQUIRED", nonPayingCheck.reason)
 
@@ -85,7 +84,7 @@ class Milestone1EmpiricalChallengerTest {
         var wallet = UserWalletState(tier = SubscriptionTier.FREE, aiCredits = 0, hasPaidCreditPack = true)
 
         // Cannot synthesize at 0 credits without BYOK
-        val check = canSynthesizeNanoBanana(wallet)
+        val check = canGenerateAi(wallet)
         assertFalse("At 0 credits, synthesis must be blocked", check.allowed)
         assertEquals("OUT_OF_CREDITS", check.reason)
         assertFalse(check.usingCustomKey)
@@ -107,7 +106,7 @@ class Milestone1EmpiricalChallengerTest {
     fun challenge02_negativeCreditHandling() {
         // Defensive check: If wallet somehow loaded with negative credits
         val negativeWallet = UserWalletState(tier = SubscriptionTier.FREE, aiCredits = -5)
-        val check = canSynthesizeNanoBanana(negativeWallet)
+        val check = canGenerateAi(negativeWallet)
         assertFalse("Negative credits must not allow synthesis", check.allowed)
 
         // Deduction coerces to at least 0
@@ -161,12 +160,12 @@ class Milestone1EmpiricalChallengerTest {
     @Test
     fun challenge04_adMobRewardGrantsIncrementConsistently() {
         var wallet = UserWalletState(tier = SubscriptionTier.FREE, aiCredits = 0, hasPaidCreditPack = true)
-        assertFalse(canSynthesizeNanoBanana(wallet).allowed)
+        assertFalse(canGenerateAi(wallet).allowed)
 
         // 1st ad watched -> grants +1 credit
         wallet = grantRewardedCredit(wallet, 1)
         assertEquals(1, wallet.aiCredits)
-        assertTrue("Single rewarded ad restores synthesis capability", canSynthesizeNanoBanana(wallet).allowed)
+        assertTrue("Single rewarded ad restores synthesis capability", canGenerateAi(wallet).allowed)
 
         // 25 consecutive rewarded ads
         for (i in 2..25) {
@@ -215,7 +214,7 @@ class Milestone1EmpiricalChallengerTest {
             aiCredits = 0,
             customGeminiApiKey = key20Chars
         )
-        val check = canSynthesizeNanoBanana(zeroCreditByok)
+        val check = canGenerateAi(zeroCreditByok)
         assertTrue("BYOK user can synthesize at 0 credits", check.allowed)
         assertTrue("Using custom key flag must be true", check.usingCustomKey)
 
@@ -244,63 +243,17 @@ class Milestone1EmpiricalChallengerTest {
         assertEquals(50, initialCredits)
 
         // Blank prompt fails cleanly with AI_UNAVAILABLE_MESSAGE and lastGenerationWasRealAi == false
-        NanoBananaService.lastGenerationWasRealAi = true
-        val result = NanoBananaService.generateImage("")
+        GeminiCharacterStickerService.lastGenerationWasRealAi = true
+        val result = GeminiCharacterStickerService.generateCharacterSticker("")
         assertTrue(result.isFailure)
         assertEquals(AI_UNAVAILABLE_MESSAGE, result.exceptionOrNull()?.message)
-        assertFalse("Offline/blank failure must set lastGenerationWasRealAi = false", NanoBananaService.lastGenerationWasRealAi)
+        assertFalse("Offline/blank failure must set lastGenerationWasRealAi = false", GeminiCharacterStickerService.lastGenerationWasRealAi)
 
         // ViewModel never deducts a credit on failure
-        if (NanoBananaService.lastGenerationWasRealAi) {
-            paidVm.recordNanoBananaGenerationUsed()
+        if (GeminiCharacterStickerService.lastGenerationWasRealAi) {
+            paidVm.recordAiGenerationUsed()
         }
         assertEquals("Zero credits should be deducted on failed AI call", initialCredits, paidVm.wallet.value.aiCredits)
-    }
-
-    /**
-     * EMPIRICAL CHALLENGE: Verify that NanoBananaService.editImage resets
-     * lastGenerationWasRealAi to false and returns Result.failure when AI is unavailable.
-     */
-    @Test
-    fun challenge07_editImageMustResetLastGenerationWasRealAiToFalseOnFailure() = runBlocking {
-        val testBitmap = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888)
-
-        // Precondition: Set lastGenerationWasRealAi to true (simulating a prior real AI generation)
-        NanoBananaService.lastGenerationWasRealAi = true
-        assertTrue(NanoBananaService.lastGenerationWasRealAi)
-
-        val editResult = NanoBananaService.editImage(
-            inputBitmap = testBitmap,
-            editInstruction = "Add wildstyle graffiti drips",
-            customApiKey = "short_invalid_key"
-        )
-        assertTrue(editResult.isFailure)
-        assertEquals(AI_UNAVAILABLE_MESSAGE, editResult.exceptionOrNull()?.message)
-
-        assertFalse(
-            "NanoBananaService.editImage must reset lastGenerationWasRealAi to false on failure",
-            NanoBananaService.lastGenerationWasRealAi
-        )
-    }
-
-    /**
-     * EMPIRICAL CHALLENGE: Blank instruction in editImage must fail and NOT leave
-     * lastGenerationWasRealAi as true.
-     */
-    @Test
-    fun challenge08_blankEditInstructionMustNotLeaveRealAiFlagTrue() = runBlocking {
-        val testBitmap = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888)
-
-        NanoBananaService.lastGenerationWasRealAi = true
-
-        val editResult = NanoBananaService.editImage(testBitmap, "   ")
-        assertTrue(editResult.isFailure)
-        assertEquals(AI_UNAVAILABLE_MESSAGE, editResult.exceptionOrNull()?.message)
-
-        assertFalse(
-            "Blank edit instruction must reset lastGenerationWasRealAi to false",
-            NanoBananaService.lastGenerationWasRealAi
-        )
     }
 
     // =========================================================================

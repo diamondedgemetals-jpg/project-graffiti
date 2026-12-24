@@ -8,7 +8,6 @@ import com.example.model.GraffitiConfig
 import com.example.model.GraffitiFontStyle
 import com.example.model.MascotCharacter
 import com.example.model.MascotPosition
-import com.example.model.NanoBananaPresets
 import com.example.model.WallType
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -210,123 +209,6 @@ class Milestone1StressVerificationTest {
                     deferreds.awaitAll()
                 }
                 assertFalse(GeminiGraffitiService.lastCallWasRealAi)
-            } finally {
-                ensureTestFirebaseApp()
-            }
-        }
-    }
-
-    // =========================================================================
-    // 3. NanoBananaService Stress Tests
-    // =========================================================================
-
-    @Test
-    fun testNanoBananaServiceAllPresetsGenerateValidArt() {
-        for (preset in NanoBananaPresets.STYLES) {
-            val bitmap = NanoBananaService.generateProceduralStreetArt(preset.prompt)
-            assertNotNull("Bitmap for preset ${preset.id} must not be null", bitmap)
-            assertEquals(1440, bitmap.width)
-            assertEquals(1080, bitmap.height)
-            assertEquals(Bitmap.Config.ARGB_8888, bitmap.config)
-        }
-    }
-
-    @Test
-    fun testNanoBananaServiceProceduralEditAllEffects() {
-        val baseBitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888)
-
-        val editInstructions = listOf(
-            "Add cyan drips dripping down",
-            "Add neon pink glow halo around letters",
-            "Add street king gold crown on top",
-            "Add graffiti handstyle tag signature \"KING ONE\"",
-            "Add star glints and highlights",
-            "Spray mist splatter cloud with aerosol droplets",
-            "Add all effects: crown, drips, glow, splatters, stars and tag",
-            "Empty instructions or unknown keywords xyz123"
-        )
-
-        var currentBitmap = baseBitmap
-        for (instruction in editInstructions) {
-            val edited = NanoBananaService.editProceduralStreetArt(currentBitmap, instruction)
-            assertNotNull("Edited bitmap must not be null for: $instruction", edited)
-            assertEquals(800, edited.width)
-            assertEquals(600, edited.height)
-            currentBitmap = edited
-        }
-    }
-
-    @Test
-    fun testNanoBananaServiceGenerateImageFailsGracefullyUnderOfflineStress() {
-        runBlocking {
-            val prompts = listOf(
-                "",
-                "Special characters: !@#$$%^&*()",
-                "Subway car burner"
-            )
-
-            FirebaseApp.clearInstancesForTest()
-            try {
-                for (prompt in prompts) {
-                    NanoBananaService.lastGenerationWasRealAi = true
-                    val result = NanoBananaService.generateImage(prompt)
-                    assertTrue("generateImage must return Result.failure offline for prompt: '$prompt'", result.isFailure)
-                    assertEquals(AI_UNAVAILABLE_MESSAGE, result.exceptionOrNull()?.message)
-                    assertFalse(NanoBananaService.lastGenerationWasRealAi)
-                }
-            } finally {
-                ensureTestFirebaseApp()
-            }
-        }
-    }
-
-    @Test
-    fun testNanoBananaServiceEditImageFailsGracefullyUnderStress() {
-        runBlocking {
-            val base = Bitmap.createBitmap(600, 400, Bitmap.Config.ARGB_8888)
-            val instructions = listOf(
-                "",
-                "Add drips",
-                "Random gibberish instruction with no recognized keywords"
-            )
-
-            FirebaseApp.clearInstancesForTest()
-            try {
-                for (instruction in instructions) {
-                    NanoBananaService.lastGenerationWasRealAi = true
-                    val result = NanoBananaService.editImage(base, instruction)
-                    assertTrue("editImage must return Result.failure offline for: '$instruction'", result.isFailure)
-                    assertEquals(AI_UNAVAILABLE_MESSAGE, result.exceptionOrNull()?.message)
-                    assertFalse(NanoBananaService.lastGenerationWasRealAi)
-                }
-            } finally {
-                ensureTestFirebaseApp()
-            }
-        }
-    }
-
-    @Test
-    fun testNanoBananaServiceConcurrentStress() {
-        runBlocking {
-            val base = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888)
-            FirebaseApp.clearInstancesForTest()
-            try {
-                coroutineScope {
-                    val deferreds = (0 until 2).map { i ->
-                        async {
-                            val prompt = "Street art burner iteration $i"
-                            val result = NanoBananaService.generateImage(prompt)
-                            assertTrue("Concurrent offline generateImage must fail cleanly ($i)", result.isFailure)
-                            assertEquals(AI_UNAVAILABLE_MESSAGE, result.exceptionOrNull()?.message)
-
-                            val editResult = NanoBananaService.editImage(base, "Add golden crown and drips")
-                            assertTrue("Concurrent offline editImage must fail cleanly ($i)", editResult.isFailure)
-                            assertEquals(AI_UNAVAILABLE_MESSAGE, editResult.exceptionOrNull()?.message)
-                        }
-                    }
-                    deferreds.awaitAll()
-                }
-                assertFalse(NanoBananaService.lastGenerationWasRealAi)
             } finally {
                 ensureTestFirebaseApp()
             }

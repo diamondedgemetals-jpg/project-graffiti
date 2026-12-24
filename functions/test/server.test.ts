@@ -142,3 +142,45 @@ test("GET /api/admob-ssv validates signature and returns 403 or 200", async () =
     assert.equal(good.status, 200);
   });
 });
+
+test("Pub/Sub status, events push, and Play RTDN push routes work end-to-end", async () => {
+  await withServer(async (baseUrl) => {
+    const statusRes = await fetch(`${baseUrl}/api/pubsub/status`);
+    assert.equal(statusRes.status, 200);
+    const statusBody = (await statusRes.json()) as { ok: boolean; cloudEventsTopic: string; playRtdnTopic: string };
+    assert.equal(statusBody.ok, true);
+    assert.equal(statusBody.cloudEventsTopic, "graffiti-cloud-events");
+    assert.equal(statusBody.playRtdnTopic, "graffiti-play-rtdn");
+
+    const eventData = Buffer.from(
+      JSON.stringify({ eventType: "BLACKBOOK_SYNCED", uid: "uid-123", source: "android-app", timestamp: 1700000000 })
+    ).toString("base64");
+    const pushRes = await fetch(`${baseUrl}/api/pubsub/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: { data: eventData, messageId: "msg-test-1", attributes: { source: "android-app" } },
+        subscription: "projects/project-graffiti-c3b6d/subscriptions/graffiti-cloud-events-render-sub",
+      }),
+    });
+    assert.equal(pushRes.status, 200);
+
+    const rtdnData = Buffer.from(
+      JSON.stringify({
+        packageName: "com.aistudio.graffiti.qpmkrz",
+        testNotification: { version: "1.0" },
+      })
+    ).toString("base64");
+    const rtdnRes = await fetch(`${baseUrl}/api/pubsub/play-rtdn`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: { data: rtdnData, messageId: "rtdn-test-1" },
+      }),
+    });
+    assert.equal(rtdnRes.status, 200);
+    const rtdnBody = (await rtdnRes.json()) as { ok: boolean; kind: string };
+    assert.equal(rtdnBody.ok, true);
+    assert.equal(rtdnBody.kind, "TEST");
+  });
+});

@@ -23,7 +23,7 @@ object E2EContracts {
 
     // --- Quota & Limit Constants (ORIGINAL_REQUEST § R2) ---
     const val PACKOUT_PRO_MAX_BLACKBOOK_ITEMS = 3
-    const val PACKOUT_PRO_MAX_NANO_BANANA_GENERATIONS = 5
+    const val PACKOUT_PRO_MAX_AI_GENERATIONS = 5
 
     // --- AdMob Configuration Constants (ORIGINAL_REQUEST § R5) ---
     const val EXPECTED_ADMOB_APP_ID = "ca-app-pub-4285355284769713~5204371892"
@@ -92,10 +92,10 @@ object E2EContracts {
         }
     }
 
-    fun canGenerateNanoBanana(tier: String, generationsUsed: Int): Boolean {
+    fun canGenerateAi(tier: String, generationsUsed: Int): Boolean {
         return when (tier) {
             TIER_PRO_PLUS -> true
-            TIER_PACKOUT_PRO -> generationsUsed < PACKOUT_PRO_MAX_NANO_BANANA_GENERATIONS
+            TIER_PACKOUT_PRO -> generationsUsed < PACKOUT_PRO_MAX_AI_GENERATIONS
             else -> false
         }
     }

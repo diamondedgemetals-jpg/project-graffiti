@@ -49,6 +49,7 @@ class GraffitiRepository(
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return@withContext
         val db = firestore ?: return@withContext
         try {
+            val safeExtraConfig = item.extraConfigJson.take(MAX_EXTRA_CONFIG_JSON_LENGTH)
             val data = hashMapOf(
                 "id" to item.id.toString(),
                 "userId" to uid,
@@ -68,7 +69,8 @@ class GraffitiRepository(
                 "shadowDepth" to item.shadowDepth.toDouble(),
                 "splatSeed" to item.splatSeed,
                 "splatDensity" to item.splatDensity,
-                "createdAt" to item.createdAt
+                "createdAt" to item.createdAt,
+                "extraConfigJson" to safeExtraConfig
             )
             db.collection("users")
                 .document(uid)
@@ -124,7 +126,8 @@ class GraffitiRepository(
                         shadowDepth = (doc.getDouble("shadowDepth") ?: 16.0).toFloat(),
                         splatSeed = (doc.getLong("splatSeed") ?: 42L).toInt(),
                         splatDensity = (doc.getLong("splatDensity") ?: 18L).toInt(),
-                        createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+                        createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis(),
+                        extraConfigJson = doc.getString("extraConfigJson").orEmpty()
                     )
                     graffitiDao.insertGraffiti(entity)
                     importedCount++
@@ -149,6 +152,7 @@ class GraffitiRepository(
     companion object {
         private const val DELETE_BATCH_LIMIT = 450L
         private const val DELETE_TIMEOUT_MS = 20_000L
+        const val MAX_EXTRA_CONFIG_JSON_LENGTH = 180_000
 
         fun getFirestore(context: android.content.Context): FirebaseFirestore? {
             val dbId = try {
