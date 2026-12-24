@@ -38,6 +38,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Brush
@@ -188,6 +189,8 @@ fun FreehandDrawingCanvas(
     savedCount: Int = 0,
     wallet: UserWalletState = UserWalletState(),
     isBannerAdVisible: Boolean = false,
+    accountLabel: String? = null,
+    isSignedIn: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -221,8 +224,8 @@ fun FreehandDrawingCanvas(
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 5 })
     var showFreehandMenu by remember { mutableStateOf(false) }
 
-    // Canvas size & bitmaps
-    var canvasSize by remember { mutableStateOf(IntSize(1080, 800)) }
+    // Canvas size & bitmaps (starts at Zero so we only allocate once real viewport dimensions arrive)
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var drawingBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var drawingCanvas by remember { mutableStateOf<Canvas?>(null) }
 
@@ -698,12 +701,16 @@ fun FreehandDrawingCanvas(
                 .padding(horizontal = 8.dp, vertical = 4.dp)
                 .graphicsLayer { alpha = chromeAlpha }
         ) {
-            // Row 1: Left mode/menu pill | Right Stickers/Print + Save pills
+            // Row 1: Left mode/menu pill + Account/Profile pill | Right Stickers/Print + Save pills
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
                 Box {
                     Surface(
                         color = Color(0xCC141724),
@@ -836,16 +843,17 @@ fun FreehandDrawingCanvas(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    text = "Cloud Sync",
+                                    text = if (isSignedIn) "Artist Profile (${accountLabel?.take(14) ?: "Synced"})" else "Sign In / Artist Profile",
                                     fontSize = 13.sp,
-                                    color = Color.White
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF00DCFF)
                                 )
                             },
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Default.CloudSync,
                                     contentDescription = null,
-                                    tint = Color(0xFF00DCFF),
+                                    tint = if (isSignedIn) Color(0xFF8CFF50) else Color(0xFF00DCFF),
                                     modifier = Modifier.size(18.dp)
                                 )
                             },
@@ -946,6 +954,50 @@ fun FreehandDrawingCanvas(
                             modifier = Modifier.testTag("menu_rate_app")
                         )
                     }
+                }
+
+                // Direct Account / Profile Pill (visible immediately on app launch)
+                if (onOpenCloudSync != null) {
+                    Surface(
+                        color = Color(0xCC141724),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSignedIn) Color(0xFF8CFF50).copy(alpha = 0.7f) else Color(0xFF00DCFF).copy(alpha = 0.65f)
+                        ),
+                        modifier = Modifier
+                            .height(30.dp)
+                            .consumeOverlayTouches()
+                            .clickable { onOpenCloudSync() }
+                            .testTag("btn_freehand_account")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AccountCircle,
+                                contentDescription = "Artist Profile & Sign In",
+                                tint = if (isSignedIn) Color(0xFF8CFF50) else Color(0xFF00DCFF),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (isSignedIn) {
+                                    (accountLabel?.take(9) ?: "PROFILE")
+                                } else {
+                                    "SIGN IN"
+                                },
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = if (isSignedIn) Color.White else Color(0xFF00DCFF),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
                 }
 
                 // Right pills: Stickers/Print icon pill + Save pill

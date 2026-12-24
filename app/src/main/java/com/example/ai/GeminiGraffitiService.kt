@@ -69,16 +69,17 @@ data class GeminiGraffitiDesign(
 object GeminiGraffitiService {
     private const val TAG = "GeminiGraffitiService"
     const val MODEL = "gemini-3.5-flash-lite"
-    const val MODEL_FALLBACK = "gemini-3.5-flash-lite"
+    const val MODEL_FALLBACK = "gemini-2.5-flash"
+    private val MODEL_CHAIN = listOf(MODEL, MODEL_FALLBACK)
     private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
     @Volatile
     var lastCallWasRealAi: Boolean = false
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .writeTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
     private fun isFirebaseAvailable(): Boolean {
@@ -91,20 +92,18 @@ object GeminiGraffitiService {
 
     // Initialize the Gemini Developer API backend service via Firebase AI Logic SDK
     private val firebaseDesignModel: GenerativeModel by lazy {
-        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-            modelName = MODEL,
-            generationConfig = generationConfig {
-                temperature = 0.7f
-                responseMimeType = "application/json"
-            }
-        )
+        createFirebaseModel(MODEL, 0.7f)
     }
 
     private val firebaseTagModel: GenerativeModel by lazy {
-        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-            modelName = MODEL,
+        createFirebaseModel(MODEL, 0.8f)
+    }
+
+    private fun createFirebaseModel(modelName: String, temp: Float): GenerativeModel {
+        return Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = modelName,
             generationConfig = generationConfig {
-                temperature = 0.8f
+                temperature = temp
                 responseMimeType = "application/json"
             }
         )
@@ -150,20 +149,19 @@ object GeminiGraffitiService {
               "styleTitle": "Creative graffiti name e.g. Toxic Subway Wholecar",
               "description": "Short 1-2 sentence description of the artwork style and aesthetic vibe",
               "artistAdvice": "One pro graffiti aerosol spray tip for this specific piece",
-              "fontStyle": "One of: WILDSTYLE, DON_GRAFFITI, SISTER_SPRAY, MOST_WASTED, URBAN_JUNGLE, SEMI_WILD",
-              "fillColorIndex": 0 to 14 integer,
+              "fontStyle": "One of: DON_GRAFFITI, SISTER_SPRAY, MOST_WASTED, URBAN_JUNGLE",
+              "fillColorIndex": 0 to 13 integer,
               "isGradient": boolean,
-              "gradientColorIndex": 0 to 14 integer,
-              "outlineColorIndex": 0 to 4 integer,
-              "wallType": "One of: SUBWAY_CAR, DARK_ALLEY, ROLLUP_SHUTTER, FREIGHT_YARD, CONCRETE_SLAB, BRICK_WAREHOUSE, ROOFTOP_SKYLINE",
+              "gradientColorIndex": 0 to 13 integer,
+              "outlineColorIndex": 0 to 8 integer,
+              "wallType": "One of: SUBWAY_CAR, DARK_ALLEY, ROLLUP_SHUTTER, FREIGHT_YARD, RED_BRICK, AGED_BRICK, ROOFTOP_SKYLINE, CYBER_NIGHT, BBOY_NYC_STREET, LA_ALLEY_PALMS, VENICE_BEACH_WALL",
               "mascot": "One of: SPRAY_CAN, ALLEY_RAT, MECH_BOT, ASTRO_CADET, STREET_BULLDOG, NONE",
-              "mascotPosition": "One of: TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT",
+              "mascotPosition": "One of: RIGHT, LEFT, TOP",
               "outlineThickness": number between 12 and 22,
               "shadowDepth": number between 14 and 26,
               "highlights": boolean,
               "drips": boolean,
-              "bubbles": boolean,
-              "cracks": boolean
+              "splats": boolean
             }
         """.trimIndent()
         val fullPrompt = "$systemPrompt\n\nUser request: $userPrompt"
@@ -177,33 +175,44 @@ object GeminiGraffitiService {
             return@withContext Result.failure(AiServiceException("FIREBASE_UNAVAILABLE", AI_UNAVAILABLE_MESSAGE))
         }
 
-        return@withContext try {
-            val response = firebaseDesignModel.generateContent(fullPrompt)
-            val text = response.text
-            val parsed = if (!text.isNullOrBlank()) parseDesignObjectJson(text) else null
-            if (parsed != null) {
-                lastCallWasRealAi = true
-                Result.success(parsed)
-            } else {
-                Log.e(TAG, "AI failure [code=INVALID_JSON_RESPONSE]: blank or unparseable Firebase AI design JSON")
-                Result.failure(AiServiceException("INVALID_JSON_RESPONSE", AI_UNAVAILABLE_MESSAGE))
+        var lastFailure: Result<GeminiGraffitiDesign>? = null
+        for ((idx, modelName) in MODEL_CHAIN.withIndex()) {
+            val attempt = try {
+                val model = if (modelName == MODEL) firebaseDesignModel else createFirebaseModel(modelName, 0.7f)
+                val response = model.generateContent(fullPrompt)
+                val text = response.text
+                val parsed = if (!text.isNullOrBlank()) parseDesignObjectJson(text) else null
+                if (parsed != null) {
+                    lastCallWasRealAi = true
+                    Result.success(parsed)
+                } else {
+                    Log.e(TAG, "AI failure [model=$modelName, code=INVALID_JSON_RESPONSE]: blank or unparseable Firebase AI design JSON")
+                    Result.failure(AiServiceException("INVALID_JSON_RESPONSE", AI_UNAVAILABLE_MESSAGE))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ResponseStoppedException) {
+                val finishReason = e.response.candidates.firstOrNull()?.finishReason
+                val errorCode = finishReason?.name ?: "RESPONSE_STOPPED"
+                Log.e(TAG, "AI failure [model=$modelName, code=$errorCode]: Firebase AI design response stopped", e)
+                Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
+            } catch (e: FirebaseAIException) {
+                val errorCode = NanoBananaService.classifyFirebaseErrorCode(e)
+                Log.e(TAG, "AI failure [model=$modelName, code=$errorCode]: ${e.message}", e)
+                Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
+            } catch (t: Throwable) {
+                val errorCode = NanoBananaService.classifyFirebaseErrorCode(t)
+                Log.e(TAG, "AI failure [model=$modelName, code=$errorCode]: ${t.message}", t)
+                Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: ResponseStoppedException) {
-            val finishReason = e.response.candidates.firstOrNull()?.finishReason
-            val errorCode = finishReason?.name ?: "RESPONSE_STOPPED"
-            Log.e(TAG, "AI failure [code=$errorCode]: Firebase AI design response stopped", e)
-            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
-        } catch (e: FirebaseAIException) {
-            val errorCode = e::class.simpleName ?: "FIREBASE_AI_ERROR"
-            Log.e(TAG, "AI failure [code=$errorCode]: ${e.message}", e)
-            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
-        } catch (t: Throwable) {
-            val errorCode = t::class.simpleName ?: "FIREBASE_AI_ERROR"
-            Log.e(TAG, "AI failure [code=$errorCode]: ${t.message}", t)
-            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
+            if (attempt.isSuccess) return@withContext attempt
+            lastFailure = attempt
+            val errorCode = (attempt.exceptionOrNull() as? AiServiceException)?.errorCode ?: "UNKNOWN"
+            if (!NanoBananaService.isRetryableModelError(errorCode) || idx == MODEL_CHAIN.lastIndex) {
+                return@withContext attempt
+            }
         }
+        return@withContext lastFailure ?: Result.failure(AiServiceException("AI_UNAVAILABLE", AI_UNAVAILABLE_MESSAGE))
     }
 
     /**
@@ -238,115 +247,148 @@ object GeminiGraffitiService {
             return@withContext Result.failure(AiServiceException("FIREBASE_UNAVAILABLE", AI_UNAVAILABLE_MESSAGE))
         }
 
-        return@withContext try {
-            val response = firebaseTagModel.generateContent(prompt)
-            val text = response.text
-            val parsed = if (!text.isNullOrBlank()) parseTagsArrayJson(text) else null
-            if (!parsed.isNullOrEmpty()) {
-                lastCallWasRealAi = true
-                Result.success(parsed)
-            } else {
-                Log.e(TAG, "AI failure [code=INVALID_JSON_RESPONSE]: blank or unparseable Firebase AI tags JSON")
-                Result.failure(AiServiceException("INVALID_JSON_RESPONSE", AI_UNAVAILABLE_MESSAGE))
+        var lastFailure: Result<List<String>>? = null
+        for ((idx, modelName) in MODEL_CHAIN.withIndex()) {
+            val attempt = try {
+                val model = if (modelName == MODEL) firebaseTagModel else createFirebaseModel(modelName, 0.8f)
+                val response = model.generateContent(prompt)
+                val text = response.text
+                val parsed = if (!text.isNullOrBlank()) parseTagsArrayJson(text) else null
+                if (!parsed.isNullOrEmpty()) {
+                    lastCallWasRealAi = true
+                    Result.success(parsed)
+                } else {
+                    Log.e(TAG, "AI failure [model=$modelName, code=INVALID_JSON_RESPONSE]: blank or unparseable Firebase AI tags JSON")
+                    Result.failure(AiServiceException("INVALID_JSON_RESPONSE", AI_UNAVAILABLE_MESSAGE))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ResponseStoppedException) {
+                val finishReason = e.response.candidates.firstOrNull()?.finishReason
+                val errorCode = finishReason?.name ?: "RESPONSE_STOPPED"
+                Log.e(TAG, "AI failure [model=$modelName, code=$errorCode]: Firebase AI tags response stopped", e)
+                Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
+            } catch (e: FirebaseAIException) {
+                val errorCode = NanoBananaService.classifyFirebaseErrorCode(e)
+                Log.e(TAG, "AI failure [model=$modelName, code=$errorCode]: ${e.message}", e)
+                Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
+            } catch (t: Throwable) {
+                val errorCode = NanoBananaService.classifyFirebaseErrorCode(t)
+                Log.e(TAG, "AI failure [model=$modelName, code=$errorCode]: ${t.message}", t)
+                Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: ResponseStoppedException) {
-            val finishReason = e.response.candidates.firstOrNull()?.finishReason
-            val errorCode = finishReason?.name ?: "RESPONSE_STOPPED"
-            Log.e(TAG, "AI failure [code=$errorCode]: Firebase AI tags response stopped", e)
-            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
-        } catch (e: FirebaseAIException) {
-            val errorCode = e::class.simpleName ?: "FIREBASE_AI_ERROR"
-            Log.e(TAG, "AI failure [code=$errorCode]: ${e.message}", e)
-            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
-        } catch (t: Throwable) {
-            val errorCode = t::class.simpleName ?: "FIREBASE_AI_ERROR"
-            Log.e(TAG, "AI failure [code=$errorCode]: ${t.message}", t)
-            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
+            if (attempt.isSuccess) return@withContext attempt
+            lastFailure = attempt
+            val errorCode = (attempt.exceptionOrNull() as? AiServiceException)?.errorCode ?: "UNKNOWN"
+            if (!NanoBananaService.isRetryableModelError(errorCode) || idx == MODEL_CHAIN.lastIndex) {
+                return@withContext attempt
+            }
         }
+        return@withContext lastFailure ?: Result.failure(AiServiceException("AI_UNAVAILABLE", AI_UNAVAILABLE_MESSAGE))
     }
 
     private fun executeDesignViaRest(fullPrompt: String, apiKey: String): Result<GeminiGraffitiDesign> {
-        return try {
-            val requestJson = JSONObject().apply {
-                val contents = JSONArray().apply {
-                    put(JSONObject().apply {
-                        val parts = JSONArray().apply {
-                            put(JSONObject().apply {
-                                put("text", fullPrompt)
-                            })
-                        }
-                        put("parts", parts)
+        var lastFailure: Result<GeminiGraffitiDesign>? = null
+        for ((idx, modelName) in MODEL_CHAIN.withIndex()) {
+            val attempt = try {
+                val requestJson = JSONObject().apply {
+                    val contents = JSONArray().apply {
+                        put(JSONObject().apply {
+                            val parts = JSONArray().apply {
+                                put(JSONObject().apply {
+                                    put("text", fullPrompt)
+                                })
+                            }
+                            put("parts", parts)
+                        })
+                    }
+                    put("contents", contents)
+                    put("generationConfig", JSONObject().apply {
+                        put("temperature", 0.7)
+                        put("responseMimeType", "application/json")
                     })
                 }
-                put("contents", contents)
-                put("generationConfig", JSONObject().apply {
-                    put("temperature", 0.7)
-                    put("responseMimeType", "application/json")
-                })
-            }
 
-            val url = "$BASE_URL/$MODEL:generateContent?key=$apiKey"
-            val body = requestJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-            val request = Request.Builder().url(url).post(body).build()
+                val url = "$BASE_URL/$modelName:generateContent?key=$apiKey"
+                val body = requestJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+                val request = Request.Builder().url(url).post(body).build()
 
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    val errBody = response.body?.string().orEmpty()
-                    val errorCode = "HTTP_${response.code}"
-                    Log.e(TAG, "AI failure [code=$errorCode] for $MODEL: $errBody")
-                    return Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE))
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val errBody = response.body?.string().orEmpty()
+                        val errorCode = "HTTP_${response.code}"
+                        Log.e(TAG, "AI failure [code=$errorCode] for $modelName: $errBody")
+                        Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE))
+                    } else {
+                        val respBody = response.body?.string().orEmpty()
+                        parseRestDesignResponse(respBody)
+                    }
                 }
-                val respBody = response.body?.string().orEmpty()
-                parseRestDesignResponse(respBody)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                val errorCode = t::class.simpleName ?: "REST_ERROR"
+                Log.e(TAG, "AI failure [code=$errorCode]: ${t.message}", t)
+                Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (t: Throwable) {
-            val errorCode = t::class.simpleName ?: "REST_ERROR"
-            Log.e(TAG, "AI failure [code=$errorCode]: ${t.message}", t)
-            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
+            if (attempt.isSuccess) return attempt
+            lastFailure = attempt
+            val errorCode = (attempt.exceptionOrNull() as? AiServiceException)?.errorCode ?: "UNKNOWN"
+            if (!NanoBananaService.isRetryableModelError(errorCode) || idx == MODEL_CHAIN.lastIndex) {
+                return attempt
+            }
         }
+        return lastFailure ?: Result.failure(AiServiceException("AI_UNAVAILABLE", AI_UNAVAILABLE_MESSAGE))
     }
 
     private fun executeTagsViaRest(prompt: String, apiKey: String): Result<List<String>> {
-        return try {
-            val requestJson = JSONObject().apply {
-                put("contents", JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("parts", JSONArray().apply {
-                            put(JSONObject().apply { put("text", prompt) })
+        var lastFailure: Result<List<String>>? = null
+        for ((idx, modelName) in MODEL_CHAIN.withIndex()) {
+            val attempt = try {
+                val requestJson = JSONObject().apply {
+                    put("contents", JSONArray().apply {
+                        put(JSONObject().apply {
+                            put("parts", JSONArray().apply {
+                                put(JSONObject().apply { put("text", prompt) })
+                            })
                         })
                     })
-                })
-                put("generationConfig", JSONObject().apply {
-                    put("temperature", 0.8)
-                    put("responseMimeType", "application/json")
-                })
-            }
-
-            val url = "$BASE_URL/$MODEL:generateContent?key=$apiKey"
-            val body = requestJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-            val request = Request.Builder().url(url).post(body).build()
-
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    val errBody = response.body?.string().orEmpty()
-                    val errorCode = "HTTP_${response.code}"
-                    Log.e(TAG, "AI failure [code=$errorCode] for $MODEL: $errBody")
-                    return Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE))
+                    put("generationConfig", JSONObject().apply {
+                        put("temperature", 0.8)
+                        put("responseMimeType", "application/json")
+                    })
                 }
-                val respText = response.body?.string().orEmpty()
-                parseRestTagsResponse(respText)
+
+                val url = "$BASE_URL/$modelName:generateContent?key=$apiKey"
+                val body = requestJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+                val request = Request.Builder().url(url).post(body).build()
+
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val errBody = response.body?.string().orEmpty()
+                        val errorCode = "HTTP_${response.code}"
+                        Log.e(TAG, "AI failure [code=$errorCode] for $modelName: $errBody")
+                        Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE))
+                    } else {
+                        val respText = response.body?.string().orEmpty()
+                        parseRestTagsResponse(respText)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                val errorCode = t::class.simpleName ?: "REST_ERROR"
+                Log.e(TAG, "AI failure [code=$errorCode]: ${t.message}", t)
+                Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (t: Throwable) {
-            val errorCode = t::class.simpleName ?: "REST_ERROR"
-            Log.e(TAG, "AI failure [code=$errorCode]: ${t.message}", t)
-            Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
+            if (attempt.isSuccess) return attempt
+            lastFailure = attempt
+            val errorCode = (attempt.exceptionOrNull() as? AiServiceException)?.errorCode ?: "UNKNOWN"
+            if (!NanoBananaService.isRetryableModelError(errorCode) || idx == MODEL_CHAIN.lastIndex) {
+                return attempt
+            }
         }
+        return lastFailure ?: Result.failure(AiServiceException("AI_UNAVAILABLE", AI_UNAVAILABLE_MESSAGE))
     }
 
     internal fun parseRestDesignResponse(jsonString: String): Result<GeminiGraffitiDesign> {
@@ -463,14 +505,22 @@ object GeminiGraffitiService {
             val fontStyleStr = json.optString("fontStyle", "DON_GRAFFITI")
             val fontStyle = GraffitiFontStyle.fromNameOrDefault(fontStyleStr)
 
-            val wallStr = json.optString("wallType", "SUBWAY_CAR")
-            val wallType = runCatching { WallType.valueOf(wallStr) }.getOrDefault(WallType.SUBWAY_CAR)
+            val wallStr = json.optString("wallType", "SUBWAY_CAR").trim().uppercase()
+            val wallType = when (wallStr) {
+                "CONCRETE_SLAB" -> WallType.DARK_ALLEY
+                "BRICK_WAREHOUSE" -> WallType.AGED_BRICK
+                else -> runCatching { WallType.valueOf(wallStr) }.getOrDefault(WallType.SUBWAY_CAR)
+            }
 
-            val mascotStr = json.optString("mascot", "SPRAY_CAN")
+            val mascotStr = json.optString("mascot", "SPRAY_CAN").trim().uppercase()
             val mascot = runCatching { MascotCharacter.valueOf(mascotStr) }.getOrDefault(MascotCharacter.SPRAY_CAN)
 
-            val posStr = json.optString("mascotPosition", "RIGHT")
-            val mascotPosition = runCatching { MascotPosition.valueOf(posStr) }.getOrDefault(MascotPosition.RIGHT)
+            val posStr = json.optString("mascotPosition", "RIGHT").trim().uppercase()
+            val mascotPosition = when (posStr) {
+                "TOP_LEFT", "BOTTOM_LEFT" -> MascotPosition.LEFT
+                "TOP_RIGHT", "BOTTOM_RIGHT" -> MascotPosition.RIGHT
+                else -> runCatching { MascotPosition.valueOf(posStr) }.getOrDefault(MascotPosition.RIGHT)
+            }
 
             GeminiGraffitiDesign(
                 tagText = if (tag.isNotBlank()) tag else "WILD",
@@ -489,7 +539,7 @@ object GeminiGraffitiService {
                 shadowDepth = json.optDouble("shadowDepth", 18.0).toFloat(),
                 highlights = json.optBoolean("highlights", true),
                 drips = json.optBoolean("drips", true),
-                splats = true
+                splats = json.optBoolean("splats", true)
             )
         } catch (e: Exception) {
             Log.e(TAG, "Error parsing Gemini response JSON", e)

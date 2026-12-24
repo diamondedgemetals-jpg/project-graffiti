@@ -252,15 +252,15 @@ class FreehandLockAndSecurityTest {
             val activity = mainController.get()
             val vm = ViewModelProvider(activity)[GraffitiViewModel::class.java]
 
-            // Earn 3 rewarded ad tokens
-            repeat(3) {
+            // Earn up to MAX_REWARDED_CREDITS_PER_DAY rewarded ad tokens
+            repeat(GraffitiViewModel.MAX_REWARDED_CREDITS_PER_DAY) {
                 var granted = false
                 vm.showRewardedAd(activity, onRewardGranted = { granted = true })
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
                 assertTrue(granted)
             }
 
-            assertEquals(3, vm.wallet.value.freeTokens)
+            assertEquals(GraffitiViewModel.MAX_REWARDED_CREDITS_PER_DAY, vm.wallet.value.freeTokens)
             assertEquals(0, vm.wallet.value.paidTopUpCredits)
             assertFalse("Rewarded free tokens must NEVER unlock hasPaidAccess", vm.hasPaidAccess.value)
             assertFalse("Rewarded free tokens must NEVER set isAdFree", vm.isAdFree.value)

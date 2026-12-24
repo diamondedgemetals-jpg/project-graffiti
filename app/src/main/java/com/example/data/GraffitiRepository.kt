@@ -172,7 +172,12 @@ class GraffitiRepository(
                 ?: return@withContext Result.failure(IllegalStateException("Please sign in with Google before deleting cloud data."))
             val db = firestore
                 ?: return@withContext Result.failure(IllegalStateException("Cloud Firestore is not initialized."))
-            deleteCloudCreationsForUser(db, uid).map { Unit }
+            val creationsResult = deleteCloudCreationsForUser(db, uid)
+            if (creationsResult.isFailure) {
+                return@withContext creationsResult.map { Unit }
+            }
+            UserAccountRepository.deleteProfile(context, uid, db)
+            Result.success(Unit)
         }
 
         internal suspend fun deleteCloudCreationsForUser(

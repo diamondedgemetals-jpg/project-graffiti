@@ -23,9 +23,14 @@ android {
     applicationId = "com.aistudio.graffiti.qpmkrz"
     minSdk = 24
     targetSdk = 36
-    // Must stay monotonically above the last uploaded Play Store build (10939 / 3.18.14).
-    versionCode = 10941
-    versionName = "3.18.16"
+    // Must stay monotonically above the last uploaded Play Store build (10945 / 3.18.20).
+    versionCode = 10946
+    versionName = "3.18.21"
+
+    val renderApiBaseUrl = (System.getenv("RENDER_API_BASE_URL")
+      ?: keystoreProps.getProperty("renderApiBaseUrl")
+      ?: "https://project-graffiti-api-qolg.onrender.com").trim().trimEnd('/')
+    buildConfigField("String", "RENDER_API_BASE_URL", "\"$renderApiBaseUrl\"")
 
     val admobAppId = keystoreProps.getProperty("admobAppId")
       ?: "ca-app-pub-4285355284769713~5204371892"
@@ -121,7 +126,9 @@ dependencies {
   implementation(platform(libs.androidx.compose.bom))
   implementation(platform(libs.firebase.bom))
   implementation(libs.firebase.firestore)
+  implementation(libs.firebase.functions)
   implementation(libs.firebase.auth)
+  implementation(libs.firebase.config)
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)

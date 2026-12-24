@@ -126,6 +126,23 @@ enum class StickerSheetLayout(
 
 object GraffitiRenderer {
 
+    internal fun computeCenterCropSrcRect(srcW: Int, srcH: Int, dstW: Float, dstH: Float): Rect {
+        if (srcW <= 0 || srcH <= 0 || dstW <= 0f || dstH <= 0f) {
+            return Rect(0, 0, srcW.coerceAtLeast(0), srcH.coerceAtLeast(0))
+        }
+        val srcAspect = srcW.toFloat() / srcH.toFloat()
+        val dstAspect = dstW / dstH
+        return if (srcAspect > dstAspect) {
+            val cropW = (srcH * dstAspect).toInt().coerceIn(1, srcW)
+            val left = (srcW - cropW) / 2
+            Rect(left, 0, left + cropW, srcH)
+        } else {
+            val cropH = (srcW / dstAspect).toInt().coerceIn(1, srcH)
+            val top = (srcH - cropH) / 2
+            Rect(0, top, srcW, top + cropH)
+        }
+    }
+
     var customBackgroundBitmap: Bitmap? = null
     private val typefaceCache = mutableMapOf<Int, Typeface>()
 
@@ -469,10 +486,11 @@ object GraffitiRenderer {
         }
 
         val customBg = customBackgroundBitmap
-        if (customBg != null && !customBg.isRecycled) {
-            val src = Rect(0, 0, customBg.width, customBg.height)
+        if (customBg != null && !customBg.isRecycled && customBg.width > 0 && customBg.height > 0 && vw > 0f && vh > 0f) {
+            val src = computeCenterCropSrcRect(customBg.width, customBg.height, vw, vh)
             val dst = Rect(0, 0, vw.toInt(), vh.toInt())
-            canvas.drawBitmap(customBg, src, dst, null)
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(customBg, src, dst, bgPaint)
             return
         }
 

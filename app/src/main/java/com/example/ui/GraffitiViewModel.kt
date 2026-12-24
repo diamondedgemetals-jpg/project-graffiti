@@ -19,6 +19,7 @@ import com.example.ai.AI_UNAVAILABLE_MESSAGE
 import com.example.ai.AiServiceException
 import com.example.ai.GeminiGraffitiDesign
 import com.example.ai.GeminiGraffitiService
+import com.example.ai.NanoBananaAspectRatio
 import com.example.ai.NanoBananaService
 import com.example.auth.AuthManager
 import com.example.billing.EntitlementIntegrityVerifier
@@ -28,6 +29,8 @@ import com.example.data.GraffitiRepository
 import com.example.data.SavedGraffiti
 import com.example.data.TokenKind
 import com.example.data.TokenMonitoringService
+import com.example.data.UserAccountRepository
+import com.example.data.UserProfile
 import com.example.engage.EngageDeepLinkRoute
 import com.example.engage.EngagePublisher
 import com.example.engine.CharacterBitmapStore
@@ -50,6 +53,7 @@ import com.example.model.SubscriptionTier
 import com.example.model.WallType
 import com.example.model.WildstyleTemplate
 import com.example.ui.components.NanoBananaMode
+import com.google.firebase.ai.type.ImageSize
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -104,7 +108,7 @@ class GraffitiViewModel(
 
     companion object {
         /** Max AI credits a user can earn from rewarded videos per calendar day (protects API margins). */
-        const val MAX_REWARDED_CREDITS_PER_DAY = 3
+        const val MAX_REWARDED_CREDITS_PER_DAY = 1
         const val MAX_HISTORY_SNAPSHOTS = 10
         const val AI_UNAVAILABLE_MSG = AI_UNAVAILABLE_MESSAGE
         private const val AI_BLACKBOOK_DIR = "ai_blackbook"
@@ -147,15 +151,36 @@ class GraffitiViewModel(
 
     init {
         TokenMonitoringService.initialize(appContext)
+        com.example.billing.GraffitiBillingManager.onVerifiedPurchaseTokenRecorded = { skuId, purchaseToken ->
+            val signedInUid = runCatching { AuthManager.currentUser?.uid }.getOrNull()?.takeIf { it.isNotBlank() }
+            if (signedInUid != null) {
+                viewModelScope.launch {
+                    val synced = UserAccountRepository.syncVerifiedPlayPurchaseToCloud(
+                        context = appContext,
+                        skuId = skuId,
+                        purchaseToken = purchaseToken,
+                        uid = signedInUid
+                    ).getOrNull()
+                    if (synced != null) {
+                        val merged = UserAccountRepository.mergeCloudWalletWithLocal(
+                            cloud = synced,
+                            localForSameUser = _wallet.value
+                        )
+                        persistWalletState(merged)
+                        applyWalletAndSyncDerivedFlows(merged)
+                    }
+                }
+            }
+        }
         viewModelScope.launch {
             fontRepository?.ensureDefaultFontsSeeded()
         }
-        runCatching { AuthManager.currentUser?.uid }
+        runCatching { AuthManager.currentUser }
             .getOrNull()
-            ?.takeIf { it.isNotBlank() }
-            ?.let { uid ->
+            ?.let { user ->
                 viewModelScope.launch {
-                    TokenMonitoringService.flushPendingEventsForUser(appContext, uid)
+                    TokenMonitoringService.flushPendingEventsForUser(appContext, user.uid)
+                    syncAccountAfterAuth(user)
                 }
             }
     }
@@ -169,6 +194,11 @@ class GraffitiViewModel(
 
     private fun persistWalletState(state: com.example.model.UserWalletState) {
         MonetizationStore.saveVerifiedWalletState(appContext, prefs, state)
+        val activeUid = _currentUser.value?.uid ?: runCatching { AuthManager.currentUser?.uid }.getOrNull()
+        if (!activeUid.isNullOrBlank()) {
+            UserAccountRepository.saveUserScopedWalletCache(appContext, activeUid, state)
+            UserAccountRepository.setLastActiveWalletUid(appContext, activeUid)
+        }
     }
 
     private val _wallet = MutableStateFlow(loadWalletState())
@@ -228,6 +258,27 @@ class GraffitiViewModel(
     private val _currentUser = MutableStateFlow<FirebaseUser?>(runCatching { AuthManager.currentUser }.getOrNull())
     val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
 
+    private val _userProfile = MutableStateFlow<UserProfile?>(
+        runCatching { AuthManager.currentUser?.uid }
+            .getOrNull()
+            ?.let { uid -> UserAccountRepository.loadCachedProfileLocally(appContext, uid) }
+    )
+    val userProfile: StateFlow<UserProfile?> = _userProfile.asStateFlow()
+
+    private val _isAuthenticating = MutableStateFlow(false)
+    val isAuthenticating: StateFlow<Boolean> = _isAuthenticating.asStateFlow()
+
+    private val _authErrorMessage = MutableStateFlow<String?>(null)
+    val authErrorMessage: StateFlow<String?> = _authErrorMessage.asStateFlow()
+
+    private val _authStatusMessage = MutableStateFlow<String?>(null)
+    val authStatusMessage: StateFlow<String?> = _authStatusMessage.asStateFlow()
+
+    fun clearAuthMessages() {
+        _authErrorMessage.value = null
+        _authStatusMessage.value = null
+    }
+
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
@@ -269,6 +320,12 @@ class GraffitiViewModel(
 
     private val _nanoBananaMode = MutableStateFlow(NanoBananaMode.CREATE_IMAGE)
     val nanoBananaMode: StateFlow<NanoBananaMode> = _nanoBananaMode.asStateFlow()
+
+    private val _nanoBananaAspectRatio = MutableStateFlow(NanoBananaAspectRatio.LANDSCAPE_4_3)
+    val nanoBananaAspectRatio: StateFlow<NanoBananaAspectRatio> = _nanoBananaAspectRatio.asStateFlow()
+
+    private val _nanoBananaTagText = MutableStateFlow("")
+    val nanoBananaTagText: StateFlow<String> = _nanoBananaTagText.asStateFlow()
 
     private val _nanoBananaSketchStrokes = MutableStateFlow<List<FreehandStroke>>(emptyList())
     val nanoBananaSketchStrokes: StateFlow<List<FreehandStroke>> = _nanoBananaSketchStrokes.asStateFlow()
@@ -397,14 +454,128 @@ class GraffitiViewModel(
         if (user != null) {
             viewModelScope.launch {
                 TokenMonitoringService.flushPendingEventsForUser(appContext, user.uid)
+                syncAccountAfterAuth(user)
             }
+        } else {
+            _userProfile.value = null
         }
         runCatching { EngagePublisher.publishUserAccountManagement(appContext) }
+    }
+
+    /**
+     * Syncs the currently signed-in user's profile (`users/{uid}/profile/info`) and server-authoritative
+     * wallet (`users/{uid}/wallet/state`) from Firebase Firestore & Cloud Functions so tokens and
+     * subscriptions always survive sign-out, reinstalls, and device switches.
+     */
+    fun syncSignedInAccountWallet(
+        verifiedPlayTier: SubscriptionTier? = null,
+        allowRevokeIfCloudFree: Boolean = false
+    ) {
+        val user = _currentUser.value ?: AuthManager.currentUser ?: return
+        viewModelScope.launch {
+            syncAccountWalletForUid(
+                uid = user.uid,
+                verifiedPlayTier = verifiedPlayTier,
+                allowRevokeIfCloudFree = allowRevokeIfCloudFree
+            )
+        }
+    }
+
+    internal suspend fun syncAccountWalletForUid(
+        uid: String,
+        verifiedPlayTier: SubscriptionTier? = null,
+        allowRevokeIfCloudFree: Boolean = false
+    ) {
+        if (uid.isBlank()) return
+        // 1. Flush any queued Play purchases made while offline or signed out so they attach to this UID
+        val flushedCloudWallet = UserAccountRepository.flushPendingPlayPurchases(appContext, uid)
+        // 2. Fetch authoritative wallet from Firestore (`users/{uid}/wallet/state`)
+        val fetchedCloudWallet = flushedCloudWallet
+            ?: UserAccountRepository.fetchCloudWallet(appContext, uid).getOrNull()
+
+        // 3. Determine local wallet baseline for THIS specific user (never leak another user's wallet)
+        val lastUid = UserAccountRepository.getLastActiveWalletUid(appContext)
+        val localForUser = when {
+            lastUid == uid -> _wallet.value
+            lastUid == null -> {
+                // Guest session before sign-in: preserve any local unlinked wallet balance if higher than user cache
+                val cachedForUser = UserAccountRepository.loadUserScopedWalletCache(appContext, uid)
+                val guestWallet = _wallet.value
+                if (guestWallet.aiCredits > cachedForUser.aiCredits ||
+                    guestWallet.hasActivePaidAccess && !cachedForUser.hasActivePaidAccess
+                ) {
+                    guestWallet
+                } else {
+                    cachedForUser
+                }
+            }
+            else -> UserAccountRepository.loadUserScopedWalletCache(appContext, uid)
+        }
+
+        val merged = UserAccountRepository.mergeCloudWalletWithLocal(
+            cloud = fetchedCloudWallet,
+            localForSameUser = localForUser,
+            verifiedPlayTier = verifiedPlayTier
+        )
+
+        val finalWallet = if (allowRevokeIfCloudFree &&
+            fetchedCloudWallet == null &&
+            (verifiedPlayTier == null || !verifiedPlayTier.isProUnlocked) &&
+            !com.example.BuildConfig.DEBUG &&
+            !merged.isPlayReviewerAccess
+        ) {
+            merged.copy(tier = SubscriptionTier.FREE)
+        } else {
+            merged
+        }
+
+        UserAccountRepository.setLastActiveWalletUid(appContext, uid)
+        persistWalletState(finalWallet)
+        applyWalletAndSyncDerivedFlows(finalWallet)
+    }
+
+    private suspend fun syncAccountAfterAuth(
+        user: FirebaseUser,
+        preferredDisplayName: String? = null
+    ) {
+        // 1. Load or create artist profile in Firestore (`users/{uid}/profile/info`)
+        val profile = UserAccountRepository.loadOrCreateProfile(
+            context = appContext,
+            user = user,
+            preferredDisplayName = preferredDisplayName
+        ).getOrNull()
+        if (profile != null) {
+            _userProfile.value = profile
+        }
+
+        // 2. Link RevenueCat customer identity to this Firebase UID
+        com.example.billing.GraffitiBillingManager.loginRevenueCatUser(appContext, user.uid) { rcInfo ->
+            if (rcInfo != null) {
+                viewModelScope.launch {
+                    val rcTier = com.example.billing.GraffitiBillingManager.resolveTierFromCustomerInfo(rcInfo)
+                    if (rcTier.isProUnlocked) {
+                        com.example.billing.GraffitiBillingManager.syncAnnualRenewalCreditsIfDue(appContext, rcInfo)
+                        setSubscriptionTier(UserAccountRepository.selectHigherTier(_wallet.value.tier, rcTier))
+                    }
+                    if (com.example.billing.GraffitiBillingManager.hasPaidConsumableTransaction(rcInfo)) {
+                        markPaidCreditPackRestored()
+                    }
+                }
+            }
+        }
+
+        // 3. Reconcile cloud wallet (`users/{uid}/wallet/state`) + pending Play purchases
+        syncAccountWalletForUid(uid = user.uid)
     }
 
     fun syncWithCloud(onComplete: (Boolean, String) -> Unit = { _, _ -> }) {
         viewModelScope.launch {
             _isSyncing.value = true
+            val user = _currentUser.value ?: AuthManager.currentUser
+            if (user != null) {
+                TokenMonitoringService.flushPendingEventsForUser(appContext, user.uid)
+                syncAccountAfterAuth(user)
+            }
             val result = repository.syncAllWithCloud(savedCreations.value)
             _isSyncing.value = false
             result.fold(
@@ -412,10 +583,13 @@ class GraffitiViewModel(
                     val now = System.currentTimeMillis()
                     _lastSyncTime.value = now
                     prefs.edit().putLong("last_cloud_sync_time", now).apply()
-                    onComplete(true, "Cloud sync successful! $count creations in sync.")
+                    _authStatusMessage.value = "Profile, tokens & $count creations synced to Firebase."
+                    onComplete(true, "Cloud sync successful! Profile, tokens & $count creations in sync.")
                 },
                 onFailure = { err ->
-                    onComplete(false, err.localizedMessage ?: "Sync error")
+                    val msg = err.localizedMessage ?: "Sync error"
+                    _authErrorMessage.value = msg
+                    onComplete(false, msg)
                 }
             )
         }
@@ -427,32 +601,204 @@ class GraffitiViewModel(
         onError: (String) -> Unit
     ) {
         (context.applicationContext as? com.example.GraffitiApp)?.appOpenAdManager?.skipNextResume()
+        _isAuthenticating.value = true
+        _authErrorMessage.value = null
+        _authStatusMessage.value = null
         val credentialManager = CredentialManager.create(context)
         AuthManager.signInWithGoogle(
             context = context,
             credentialManager = credentialManager,
             onSuccess = { user ->
                 _currentUser.value = user
-                syncWithCloud()
                 viewModelScope.launch {
                     TokenMonitoringService.flushPendingEventsForUser(appContext, user.uid)
+                    syncAccountAfterAuth(user)
+                    _isAuthenticating.value = false
+                    _authStatusMessage.value = "Signed in as ${_userProfile.value?.displayName ?: user.displayName ?: user.email ?: "Street Artist"}."
+                    syncWithCloud()
+                    runCatching { EngagePublisher.publishUserAccountManagement(appContext) }
+                    onSuccess(user)
                 }
-                runCatching { EngagePublisher.publishUserAccountManagement(appContext) }
-                onSuccess(user)
             },
-            onError = onError,
-            onCancelled = {},
+            onError = { err ->
+                _isAuthenticating.value = false
+                _authErrorMessage.value = err
+                onError(err)
+            },
+            onCancelled = {
+                _isAuthenticating.value = false
+                _authErrorMessage.value = "Google Sign-In was cancelled."
+            },
+            scope = viewModelScope
+        )
+    }
+
+    fun signUpWithEmail(
+        displayName: String,
+        email: String,
+        password: String,
+        onSuccess: (FirebaseUser) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        _isAuthenticating.value = true
+        _authErrorMessage.value = null
+        _authStatusMessage.value = null
+        AuthManager.signUpWithEmail(
+            displayName = displayName,
+            email = email,
+            password = password,
+            onSuccess = { user ->
+                _currentUser.value = user
+                viewModelScope.launch {
+                    TokenMonitoringService.flushPendingEventsForUser(appContext, user.uid)
+                    syncAccountAfterAuth(user, preferredDisplayName = displayName)
+                    _isAuthenticating.value = false
+                    val artistName = _userProfile.value?.displayName ?: AuthManager.normalizeDisplayName(displayName, email)
+                    _authStatusMessage.value = "Welcome, $artistName! Your profile, tokens & subscription are now linked to Firebase."
+                    syncWithCloud()
+                    runCatching { EngagePublisher.publishUserAccountManagement(appContext) }
+                    onSuccess(user)
+                }
+            },
+            onError = { err ->
+                _isAuthenticating.value = false
+                _authErrorMessage.value = err
+                onError(err)
+            },
+            scope = viewModelScope
+        )
+    }
+
+    fun signInWithEmail(
+        email: String,
+        password: String,
+        onSuccess: (FirebaseUser) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        _isAuthenticating.value = true
+        _authErrorMessage.value = null
+        _authStatusMessage.value = null
+        AuthManager.signInWithEmail(
+            email = email,
+            password = password,
+            onSuccess = { user ->
+                _currentUser.value = user
+                viewModelScope.launch {
+                    TokenMonitoringService.flushPendingEventsForUser(appContext, user.uid)
+                    syncAccountAfterAuth(user)
+                    _isAuthenticating.value = false
+                    val artistName = _userProfile.value?.displayName ?: user.displayName ?: user.email ?: "Street Artist"
+                    _authStatusMessage.value = "Welcome back, $artistName! Tokens & subscription synced."
+                    syncWithCloud()
+                    runCatching { EngagePublisher.publishUserAccountManagement(appContext) }
+                    onSuccess(user)
+                }
+            },
+            onError = { err ->
+                _isAuthenticating.value = false
+                _authErrorMessage.value = err
+                onError(err)
+            },
+            scope = viewModelScope
+        )
+    }
+
+    fun sendPasswordReset(
+        email: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        _isAuthenticating.value = true
+        _authErrorMessage.value = null
+        _authStatusMessage.value = null
+        AuthManager.sendPasswordResetEmail(
+            email = email,
+            onSuccess = { msg ->
+                _isAuthenticating.value = false
+                _authStatusMessage.value = msg
+                onResult(true, msg)
+            },
+            onError = { err ->
+                _isAuthenticating.value = false
+                _authErrorMessage.value = err
+                onResult(false, err)
+            },
+            scope = viewModelScope
+        )
+    }
+
+    fun updateArtistDisplayName(
+        newName: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val user = _currentUser.value ?: AuthManager.currentUser
+        if (user == null) {
+            val msg = "Sign in first to save your artist profile."
+            _authErrorMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        val cleanName = newName.trim().replace(Regex("\\s+"), " ").take(AuthManager.MAX_DISPLAY_NAME_LENGTH)
+        if (cleanName.isEmpty()) {
+            val msg = "Please enter an artist name."
+            _authErrorMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        _isAuthenticating.value = true
+        _authErrorMessage.value = null
+        _authStatusMessage.value = null
+        AuthManager.updateDisplayName(
+            displayName = cleanName,
+            onSuccess = { updatedName ->
+                viewModelScope.launch {
+                    val now = System.currentTimeMillis()
+                    val current = _userProfile.value
+                    val nextProfile = UserProfile(
+                        uid = user.uid,
+                        displayName = updatedName,
+                        email = user.email ?: current?.email.orEmpty(),
+                        authProvider = current?.authProvider ?: AuthManager.resolveAuthProvider(user),
+                        createdAt = current?.createdAt ?: now,
+                        updatedAt = maxOf(now, current?.createdAt ?: now)
+                    )
+                    UserAccountRepository.saveProfile(appContext, nextProfile)
+                    _userProfile.value = nextProfile
+                    _isAuthenticating.value = false
+                    val msg = "Artist profile updated to \"$updatedName\"."
+                    _authStatusMessage.value = msg
+                    onResult(true, msg)
+                }
+            },
+            onError = { err ->
+                _isAuthenticating.value = false
+                _authErrorMessage.value = err
+                onResult(false, err)
+            },
             scope = viewModelScope
         )
     }
 
     fun signOut(context: Context, onComplete: () -> Unit = {}) {
+        val previousUid = _currentUser.value?.uid ?: runCatching { AuthManager.currentUser?.uid }.getOrNull()
+        if (!previousUid.isNullOrBlank()) {
+            // Preserve the signed-out user's wallet snapshot in their UID-scoped cache before clearing active session
+            UserAccountRepository.saveUserScopedWalletCache(appContext, previousUid, _wallet.value)
+        }
         val credentialManager = CredentialManager.create(context)
+        com.example.billing.GraffitiBillingManager.logoutRevenueCatUser(appContext)
         AuthManager.signOut(
             context = context,
             credentialManager = credentialManager,
             onComplete = {
                 _currentUser.value = null
+                _userProfile.value = null
+                _authErrorMessage.value = null
+                _authStatusMessage.value = "Signed out. Sign back in anytime to restore your profile, tokens & subscription."
+                UserAccountRepository.setLastActiveWalletUid(appContext, null)
+                // Reset active device session wallet cleanly so a different account won't inherit previous user's balance
+                val guestWallet = com.example.model.UserWalletState()
+                MonetizationStore.saveVerifiedWalletState(appContext, prefs, guestWallet)
+                applyWalletAndSyncDerivedFlows(guestWallet)
                 runCatching { EngagePublisher.publishUserAccountManagement(appContext) }
                 onComplete()
             },
@@ -675,11 +1021,19 @@ class GraffitiViewModel(
                         .putInt("rewarded_count_today", usedToday + 1)
                         .apply()
                     val adUnitId = RewardedAdManager.getAdUnitId() ?: AdIds.TEST_REWARDED
-                    TokenMonitoringService.recordRewardedAdToken(
+                    val signedInUid = _currentUser.value?.uid
+                    val event = TokenMonitoringService.recordRewardedAdToken(
                         context = appContext,
                         adUnitId = adUnitId,
-                        uid = _currentUser.value?.uid
+                        uid = signedInUid
                     )
+                    if (!signedInUid.isNullOrBlank()) {
+                        UserAccountRepository.syncRewardedAdTokenToCloud(
+                            uid = signedInUid,
+                            eventId = event.eventId,
+                            adUnitId = adUnitId
+                        )
+                    }
                     onRewardGranted()
                 }
             },
@@ -717,12 +1071,22 @@ class GraffitiViewModel(
             applyWalletAndSyncDerivedFlows(nextWallet)
         }
         consumedKind?.let { kind ->
-            TokenMonitoringService.recordTokenConsumption(
+            val signedInUid = _currentUser.value?.uid
+            val event = TokenMonitoringService.recordTokenConsumption(
                 context = appContext,
                 tokenKind = kind,
                 source = "nano_banana_ai",
-                uid = _currentUser.value?.uid
+                uid = signedInUid
             )
+            if (!signedInUid.isNullOrBlank()) {
+                viewModelScope.launch {
+                    UserAccountRepository.syncTokenConsumptionToCloud(
+                        uid = signedInUid,
+                        eventId = event.eventId,
+                        source = "nano_banana_ai"
+                    )
+                }
+            }
         }
     }
 
@@ -2124,12 +2488,23 @@ class GraffitiViewModel(
         _nanoBananaPrompt.value = style.prompt
     }
 
+    fun setNanoBananaAspectRatio(aspectRatio: NanoBananaAspectRatio) {
+        _nanoBananaAspectRatio.value = aspectRatio
+    }
+
+    fun updateNanoBananaTagText(tag: String) {
+        _nanoBananaTagText.value = tag.take(18)
+    }
+
     fun setNanoBananaMode(mode: NanoBananaMode) {
         flushPendingNanoBananaPromptSnapshot()
         pushNanoBananaSnapshot()
         val prevStyle = NanoBananaPresets.STYLES.firstOrNull { it.id == _nanoBananaSelectedStyleId.value }
         _nanoBananaMode.value = mode
-        if (mode == NanoBananaMode.CHARACTER_STICKER && prevStyle != null && _nanoBananaPrompt.value == prevStyle.prompt) {
+        if ((mode == NanoBananaMode.CHARACTER_STICKER || mode == NanoBananaMode.EDIT_IMAGE) &&
+            prevStyle != null &&
+            _nanoBananaPrompt.value == prevStyle.prompt
+        ) {
             _nanoBananaPrompt.value = ""
         }
     }
@@ -2239,7 +2614,10 @@ class GraffitiViewModel(
         promptText: String,
         styleName: String? = null,
         stylePrompt: String? = null,
-        characterName: String? = null
+        characterName: String? = null,
+        tagText: String? = null,
+        aspectRatio: NanoBananaAspectRatio = _nanoBananaAspectRatio.value,
+        sketchBitmap: Bitmap? = null
     ) {
         val synthCheck = com.example.model.canSynthesizeNanoBanana(_wallet.value)
         if (!synthCheck.allowed) {
@@ -2253,7 +2631,8 @@ class GraffitiViewModel(
         }
         val cleaned = promptText.trim(' ', '"', '\'', '\t', '\n', '\r')
         val cleanedStylePrompt = stylePrompt?.trim(' ', '"', '\'', '\t', '\n', '\r')
-        if (cleaned.isBlank() && cleanedStylePrompt.isNullOrBlank()) {
+        val cleanedTag = tagText?.trim(' ', '"', '\'', '\t', '\n', '\r')
+        if (cleaned.isBlank() && cleanedStylePrompt.isNullOrBlank() && cleanedTag.isNullOrBlank()) {
             Log.e("GraffitiViewModel", "Nano Banana generation failed [code=BLANK_INPUT]")
             _nanoBananaUiState.value = NanoBananaUiState.Error(AI_UNAVAILABLE_MSG)
             return
@@ -2263,7 +2642,8 @@ class GraffitiViewModel(
             userText = promptText,
             styleName = styleName,
             stylePrompt = stylePrompt,
-            characterName = characterName
+            characterName = characterName,
+            tagText = cleanedTag
         ).ifBlank {
             Log.e("GraffitiViewModel", "Nano Banana generation failed [code=BLANK_INPUT]")
             _nanoBananaUiState.value = NanoBananaUiState.Error(AI_UNAVAILABLE_MSG)
@@ -2276,25 +2656,53 @@ class GraffitiViewModel(
             return
         }
 
+        val usableSketch = sketchBitmap?.takeIf { !it.isRecycled }
+        val isFreeRewardedRender = !reservation.usedByok && _wallet.value.freeTokens > 0
+        val resolvedImageSize = if (isFreeRewardedRender) ImageSize.SIZE_512 else ImageSize.SIZE_1K
         viewModelScope.launch {
             var deductCredit = false
-            _nanoBananaUiState.value = NanoBananaUiState.Loading("Synthesizing 8K street art with Nano Banana 2 (30-60s)...")
+            val loadingText = if (usableSketch != null) {
+                "Turning your sketch into street art with Nano Banana (${aspectRatio.label})..."
+            } else {
+                "Synthesizing street art with Nano Banana (${aspectRatio.label}, 30-60s)..."
+            }
+            _nanoBananaUiState.value = NanoBananaUiState.Loading(loadingText)
             try {
-                withTimeout(60_000L) {
+                withTimeout(95_000L) {
                     val customKey = if (reservation.usedByok) reservation.customKey else null
-                    val result = NanoBananaService.generateImage(effectivePrompt, customApiKey = customKey)
+                    val result = if (usableSketch != null) {
+                        NanoBananaService.generateImageFromSketch(
+                            sketchBitmap = usableSketch,
+                            promptText = effectivePrompt,
+                            customApiKey = customKey,
+                            aspectRatio = aspectRatio,
+                            imageSize = resolvedImageSize
+                        )
+                    } else {
+                        NanoBananaService.generateImage(
+                            promptText = effectivePrompt,
+                            customApiKey = customKey,
+                            aspectRatio = aspectRatio,
+                            imageSize = resolvedImageSize
+                        )
+                    }
                     result.fold(
                         onSuccess = { bitmap ->
                             deductCredit = true
                             flushPendingNanoBananaPromptSnapshot()
                             pushNanoBananaSnapshot()
+                            if (usableSketch != null) {
+                                _nanoBananaSketchStrokes.value = emptyList()
+                            }
                             _nanoBananaUiState.value = NanoBananaUiState.Success(bitmap, effectivePrompt)
                         },
                         onFailure = { error ->
                             deductCredit = false
                             val errorCode = extractAiErrorCode(error)
                             Log.e("GraffitiViewModel", "Nano Banana generation failed [code=$errorCode]", error)
-                            _nanoBananaUiState.value = NanoBananaUiState.Error(AI_UNAVAILABLE_MSG)
+                            _nanoBananaUiState.value = NanoBananaUiState.Error(
+                                NanoBananaService.userFacingMessageForErrorCode(errorCode)
+                            )
                         }
                     )
                 }
@@ -2308,7 +2716,9 @@ class GraffitiViewModel(
                 deductCredit = false
                 val errorCode = extractAiErrorCode(e)
                 Log.e("GraffitiViewModel", "Nano Banana generation exception [code=$errorCode]", e)
-                _nanoBananaUiState.value = NanoBananaUiState.Error(AI_UNAVAILABLE_MSG)
+                _nanoBananaUiState.value = NanoBananaUiState.Error(
+                    NanoBananaService.userFacingMessageForErrorCode(errorCode)
+                )
             } finally {
                 releaseAiSlot(
                     deductCredit = deductCredit && !reservation.usedByok,
@@ -2346,7 +2756,7 @@ class GraffitiViewModel(
             var deductCredit = false
             _nanoBananaUiState.value = NanoBananaUiState.Loading("Applying edits with Nano Banana 2 (30-60s)...")
             try {
-                withTimeout(60_000L) {
+                withTimeout(95_000L) {
                     val customKey = if (reservation.usedByok) reservation.customKey else null
                     val result = NanoBananaService.editImage(inputBitmap, instruction, customApiKey = customKey)
                     result.fold(
@@ -2354,13 +2764,16 @@ class GraffitiViewModel(
                             deductCredit = true
                             flushPendingNanoBananaPromptSnapshot()
                             pushNanoBananaSnapshot()
+                            _nanoBananaSketchStrokes.value = emptyList()
                             _nanoBananaUiState.value = NanoBananaUiState.Success(bitmap, instruction)
                         },
                         onFailure = { error ->
                             deductCredit = false
                             val errorCode = extractAiErrorCode(error)
                             Log.e("GraffitiViewModel", "Nano Banana edit failed [code=$errorCode]", error)
-                            _nanoBananaUiState.value = NanoBananaUiState.Error(AI_UNAVAILABLE_MSG)
+                            _nanoBananaUiState.value = NanoBananaUiState.Error(
+                                NanoBananaService.userFacingMessageForErrorCode(errorCode)
+                            )
                         }
                     )
                 }
@@ -2374,7 +2787,9 @@ class GraffitiViewModel(
                 deductCredit = false
                 val errorCode = extractAiErrorCode(e)
                 Log.e("GraffitiViewModel", "Nano Banana edit exception [code=$errorCode]", e)
-                _nanoBananaUiState.value = NanoBananaUiState.Error(AI_UNAVAILABLE_MSG)
+                _nanoBananaUiState.value = NanoBananaUiState.Error(
+                    NanoBananaService.userFacingMessageForErrorCode(errorCode)
+                )
             } finally {
                 releaseAiSlot(
                     deductCredit = deductCredit && !reservation.usedByok,
@@ -2444,7 +2859,7 @@ class GraffitiViewModel(
             _isGeneratingCharacter.value = true
             _nanoBananaUiState.value = NanoBananaUiState.Loading("Synthesizing custom AI character sticker...")
             try {
-                withTimeout(60_000L) {
+                withTimeout(95_000L) {
                     val customKey = if (reservation.usedByok) reservation.customKey else null
                     val result = NanoBananaService.generateCharacterSticker(
                         characterPrompt = cleanedPrompt,
@@ -2460,6 +2875,7 @@ class GraffitiViewModel(
                             }
                             flushPendingNanoBananaPromptSnapshot()
                             pushNanoBananaSnapshot()
+                            _nanoBananaSketchStrokes.value = emptyList()
                             _nanoBananaUiState.value = NanoBananaUiState.Success(
                                 bitmap = bitmap,
                                 prompt = cleanedPrompt,
@@ -2486,9 +2902,10 @@ class GraffitiViewModel(
                         onFailure = { error ->
                             succeeded = false
                             val errorCode = extractAiErrorCode(error)
+                            val userMsg = NanoBananaService.userFacingMessageForErrorCode(errorCode)
                             Log.e("GraffitiViewModel", "Custom character sticker failed [code=$errorCode]", error)
-                            _nanoBananaUiState.value = NanoBananaUiState.Error(AI_UNAVAILABLE_MSG)
-                            completion = false to AI_UNAVAILABLE_MSG
+                            _nanoBananaUiState.value = NanoBananaUiState.Error(userMsg)
+                            completion = false to userMsg
                         }
                     )
                 }

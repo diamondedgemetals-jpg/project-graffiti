@@ -641,9 +641,9 @@ class AiMisconductReportAndGatingTest {
     @Test
     fun r4_paidPurchases_allThreePathsUnlockAccessLiftFlagSecureAndRespectExpiry() {
         val paidSkus = listOf(
-            PlayStoreSkus.REFILL_50.skuId to 50,
-            PlayStoreSkus.ANNUAL_STREET_KING.skuId to 45,
-            PlayStoreSkus.LIFETIME_ALL_CITY_LEGEND.skuId to 110
+            PlayStoreSkus.REFILL_15.skuId to 15,
+            PlayStoreSkus.ANNUAL_STREET_KING.skuId to 25,
+            PlayStoreSkus.LIFETIME_ALL_CITY_LEGEND.skuId to 100
         )
 
         for ((skuId, expectedCredits) in paidSkus) {

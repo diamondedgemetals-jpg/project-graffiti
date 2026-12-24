@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CloudDone
@@ -92,11 +93,14 @@ import com.example.ui.components.FreehandDrawingCanvas
 import com.example.ui.components.LegalDocsDialog
 import com.example.ui.components.LegalTab
 import com.example.ui.components.NanoBananaAiStudioPage
+import com.example.ui.components.NanoBananaMode
 import com.example.ui.components.PaywallTab
 import com.example.ui.components.ProSubscriptionDialog
 import com.example.ui.components.RateUsDialog
 import com.example.ui.components.WildstyleStudioPage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal tailrec fun Context.findActivity(): android.app.Activity? = when (this) {
     is android.app.Activity -> this
@@ -126,6 +130,10 @@ fun GraffitiScreen(
     val freeSavesUsed by viewModel.freeSavesUsed.collectAsStateWithLifecycle()
     val presetTags by viewModel.presetTags.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+    val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
+    val isAuthenticating by viewModel.isAuthenticating.collectAsStateWithLifecycle()
+    val authErrorMessage by viewModel.authErrorMessage.collectAsStateWithLifecycle()
+    val authStatusMessage by viewModel.authStatusMessage.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val lastSyncTime by viewModel.lastSyncTime.collectAsStateWithLifecycle()
     val activePage by viewModel.activePage.collectAsStateWithLifecycle()
@@ -142,6 +150,8 @@ fun GraffitiScreen(
     val nanoBananaPrompt by viewModel.nanoBananaPrompt.collectAsStateWithLifecycle()
     val nanoBananaSelectedStyleId by viewModel.nanoBananaSelectedStyleId.collectAsStateWithLifecycle()
     val nanoBananaMode by viewModel.nanoBananaMode.collectAsStateWithLifecycle()
+    val nanoBananaAspectRatio by viewModel.nanoBananaAspectRatio.collectAsStateWithLifecycle()
+    val nanoBananaTagText by viewModel.nanoBananaTagText.collectAsStateWithLifecycle()
     val pendingDeepLink by EngageDeepLinkRouter.pendingRoute.collectAsStateWithLifecycle()
     val pendingOpenCloudSync by viewModel.pendingOpenCloudSync.collectAsStateWithLifecycle()
 
@@ -294,6 +304,21 @@ fun GraffitiScreen(
                         }
                     }
 
+                    // Direct Account / Profile IconButton in TopAppBar
+                    IconButton(
+                        onClick = {
+                            viewModel.clearAuthMessages()
+                            showCloudSyncDialog = true
+                        },
+                        modifier = Modifier.testTag("action_account_profile")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AccountCircle,
+                            contentDescription = "Artist Profile & Sign In",
+                            tint = if (currentUser != null) Color(0xFF8CFF50) else Color(0xFF00DCFF)
+                        )
+                    }
+
                     // Blackbook gallery button with count badge
                     IconButton(
                         onClick = { showBlackbookSheet = true },
@@ -346,13 +371,18 @@ fun GraffitiScreen(
                                 text = {
                                     Column {
                                         Text(
-                                            text = "Cloud Sync (Android)",
+                                            text = "Artist Profile & Account",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = Color.White
                                         )
                                         Text(
-                                            text = if (currentUser != null) "Connected: ${currentUser?.email?.take(20)}" else "Google Account Backup",
+                                            text = if (currentUser != null) {
+                                                val name = userProfile?.displayName ?: currentUser?.displayName ?: currentUser?.email ?: "Connected"
+                                                "Signed in: ${name.take(22)}"
+                                            } else {
+                                                "Sign in • Save tokens & VIP"
+                                            },
                                             fontSize = 10.sp,
                                             color = Color(0xFF8E95AA)
                                         )
@@ -725,6 +755,10 @@ fun GraffitiScreen(
                         savedCount = savedCreations.size,
                         wallet = wallet,
                         isBannerAdVisible = !isAdFree,
+                        accountLabel = userProfile?.displayName
+                            ?: currentUser?.displayName
+                            ?: currentUser?.email?.substringBefore('@'),
+                        isSignedIn = currentUser != null,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -826,25 +860,39 @@ fun GraffitiScreen(
                         onDeletePiece = { viewModel.deleteWildstylePiece() },
                         onCommitSnapshot = { preCfg -> viewModel.commitWildstyleConfigSnapshot(preCfg) },
                         onSelectTemplate = { template -> viewModel.selectWildstyleTemplate(template) },
+                        onOpenAccountProfile = {
+                            viewModel.clearAuthMessages()
+                            showCloudSyncDialog = true
+                        },
+                        isSignedIn = currentUser != null,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
 
                 AppNavigationPage.NANO_BANANA_AI -> {
-                    val fallbackCanvasBitmap = remember(config) {
-                        GraffitiRenderer.createBitmap(config, width = 1200, height = 900, context = context)
+                    var fallbackCanvasBitmap by remember { mutableStateOf<Bitmap?>(null) }
+                    LaunchedEffect(nanoBananaMode, nanoBananaUiState, config) {
+                        val hasEditableMural = (nanoBananaUiState as? NanoBananaUiState.Success)?.isCharacterSticker == false
+                        if (nanoBananaMode == NanoBananaMode.EDIT_IMAGE && !hasEditableMural) {
+                            fallbackCanvasBitmap = withContext(Dispatchers.Default) {
+                                GraffitiRenderer.createBitmap(config, width = 1200, height = 900, context = context)
+                            }
+                        }
                     }
                     NanoBananaAiStudioPage(
                         uiState = nanoBananaUiState,
                         isProSubscribed = isProSubscribed,
                         hasPaidAccess = hasPaidAccess,
                         wallet = wallet,
-                        currentCanvasBitmap = (nanoBananaUiState as? NanoBananaUiState.Success)?.bitmap
-                            ?: fallbackCanvasBitmap,
+                        currentCanvasBitmap = (nanoBananaUiState as? NanoBananaUiState.Success)
+                            ?.takeIf { !it.isCharacterSticker }?.bitmap
+                            ?: fallbackCanvasBitmap
+                            ?: (nanoBananaUiState as? NanoBananaUiState.Success)?.bitmap,
                         onGenerateRequested = { prompt ->
                             viewModel.generateNanoBananaArt(
                                 promptText = prompt,
-                                characterName = config.mascot.displayName
+                                tagText = nanoBananaTagText.ifBlank { null },
+                                aspectRatio = nanoBananaAspectRatio
                             )
                         },
                         onEditRequested = { inputBitmap, instruction ->
@@ -907,7 +955,18 @@ fun GraffitiScreen(
                                 promptText = prompt,
                                 styleName = style.name,
                                 stylePrompt = style.prompt,
-                                characterName = config.mascot.displayName
+                                tagText = nanoBananaTagText.ifBlank { null },
+                                aspectRatio = nanoBananaAspectRatio
+                            )
+                        },
+                        onGenerateWithOptions = { prompt, style, tagWord, ratio, sketchBmp ->
+                            viewModel.generateNanoBananaArt(
+                                promptText = prompt,
+                                styleName = style?.name,
+                                stylePrompt = style?.prompt,
+                                tagText = tagWord?.ifBlank { null },
+                                aspectRatio = ratio,
+                                sketchBitmap = sketchBmp
                             )
                         },
                         sketchStrokes = nanoBananaSketchStrokes,
@@ -923,6 +982,10 @@ fun GraffitiScreen(
                         onSelectStyle = { style -> viewModel.selectNanoBananaStyle(style) },
                         activeModeOverride = nanoBananaMode,
                         onModeChange = { mode -> viewModel.setNanoBananaMode(mode) },
+                        aspectRatio = nanoBananaAspectRatio,
+                        onAspectRatioChange = { ratio -> viewModel.setNanoBananaAspectRatio(ratio) },
+                        tagText = nanoBananaTagText,
+                        onTagTextChange = { tag -> viewModel.updateNanoBananaTagText(tag) },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -1399,6 +1462,13 @@ fun GraffitiScreen(
             isAdFree = isAdFree,
             initialShowReviewerCode = initialShowReviewerCode,
             isPurchasing = isPurchasing,
+            accountDisplayName = userProfile?.displayName ?: currentUser?.displayName,
+            accountEmail = currentUser?.email,
+            onOpenAccountLogin = {
+                showProDialog = false
+                viewModel.clearAuthMessages()
+                showCloudSyncDialog = true
+            },
             onSubmitReviewerCode = { code ->
                 val ok = viewModel.unlockPlayReviewerAccess(code)
                 if (ok) {
@@ -1511,18 +1581,23 @@ fun GraffitiScreen(
         )
     }
 
-    // Firebase Cloud Sync on Android Dialog
+    // Firebase Artist Profile, Account & Cloud Sync Dialog
     if (showCloudSyncDialog) {
         CloudSyncDialog(
             currentUser = currentUser,
             isSyncing = isSyncing,
             lastSyncTime = lastSyncTime,
+            userProfile = userProfile,
+            wallet = wallet,
+            isAuthenticating = isAuthenticating,
+            authErrorMessage = authErrorMessage,
+            authStatusMessage = authStatusMessage,
             onSignIn = {
                 viewModel.signInWithGoogle(
                     context = context,
                     onSuccess = { user ->
                         scope.launch {
-                            snackbarHostState.showSnackbar("Signed in as ${user.email ?: "Google user"}! Synced to cloud.")
+                            snackbarHostState.showSnackbar("Signed in as ${user.displayName ?: user.email ?: "Artist"}! Profile & tokens synced.")
                         }
                     },
                     onError = { err ->
@@ -1532,15 +1607,62 @@ fun GraffitiScreen(
                     }
                 )
             },
+            onSignUpWithEmail = { displayName, email, password ->
+                viewModel.signUpWithEmail(
+                    displayName = displayName,
+                    email = email,
+                    password = password,
+                    onSuccess = {
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Artist profile created for $displayName!")
+                        }
+                    },
+                    onError = { err ->
+                        scope.launch {
+                            snackbarHostState.showSnackbar(err)
+                        }
+                    }
+                )
+            },
+            onSignInWithEmail = { email, password ->
+                viewModel.signInWithEmail(
+                    email = email,
+                    password = password,
+                    onSuccess = { user ->
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Welcome back, ${user.displayName ?: email}! Tokens & plan synced.")
+                        }
+                    },
+                    onError = { err ->
+                        scope.launch {
+                            snackbarHostState.showSnackbar(err)
+                        }
+                    }
+                )
+            },
+            onSendPasswordReset = { email ->
+                viewModel.sendPasswordReset(email) { _, msg ->
+                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                }
+            },
+            onUpdateDisplayName = { newName ->
+                viewModel.updateArtistDisplayName(newName) { _, msg ->
+                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                }
+            },
+            onOpenSubscriptionStore = {
+                initialPaywallTab = PaywallTab.LIFETIME
+                showProDialog = true
+            },
             onSignOut = {
                 viewModel.signOut(context) {
                     scope.launch {
-                        snackbarHostState.showSnackbar("Signed out of Google account.")
+                        snackbarHostState.showSnackbar("Signed out. Sign back in anytime to restore your profile, tokens & subscription.")
                     }
                 }
             },
             onSyncNow = {
-                viewModel.syncWithCloud { success, msg ->
+                viewModel.syncWithCloud { _, msg ->
                     scope.launch {
                         snackbarHostState.showSnackbar(msg)
                     }
@@ -1554,7 +1676,10 @@ fun GraffitiScreen(
                 legalDialogInitialTab = LegalTab.PRIVACY
                 showLegalDialog = true
             },
-            onDismiss = { showCloudSyncDialog = false },
+            onDismiss = {
+                viewModel.clearAuthMessages()
+                showCloudSyncDialog = false
+            },
             enforceSecureFlag = !hasPaidAccess
         )
     }

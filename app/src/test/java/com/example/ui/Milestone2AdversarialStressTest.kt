@@ -72,27 +72,27 @@ class Milestone2AdversarialStressTest {
         assertTrue(wallet.hasPaidAccess)
         assertFalse(wallet.isLegendTier)
 
-        // 2. Upgrade to All-City Legend Pass (+110)
+        // 2. Upgrade to All-City Legend Pass (+100)
         wallet = applySkuPurchase(wallet, PlayStoreSkus.LIFETIME_ALL_CITY_LEGEND.skuId)
-        assertEquals(185, wallet.aiCredits)
+        assertEquals(175, wallet.aiCredits)
         assertEquals(SubscriptionTier.ALL_CITY_LEGEND_1999, wallet.tier)
         assertTrue(wallet.isLegendTier)
 
-        // 3. Purchase Refill 50 (+50)
-        wallet = applySkuPurchase(wallet, PlayStoreSkus.REFILL_50.skuId)
+        // 3. Purchase Refill 15 (+15)
+        wallet = applySkuPurchase(wallet, PlayStoreSkus.REFILL_15.skuId)
+        assertEquals(190, wallet.aiCredits)
+        assertEquals(SubscriptionTier.ALL_CITY_LEGEND_1999, wallet.tier)
+
+        // 4. Purchase Refill 45 (+45)
+        wallet = applySkuPurchase(wallet, PlayStoreSkus.REFILL_45.skuId)
         assertEquals(235, wallet.aiCredits)
         assertEquals(SubscriptionTier.ALL_CITY_LEGEND_1999, wallet.tier)
 
-        // 4. Purchase Refill 180 (+180)
-        wallet = applySkuPurchase(wallet, PlayStoreSkus.REFILL_180.skuId)
-        assertEquals(415, wallet.aiCredits)
-        assertEquals(SubscriptionTier.ALL_CITY_LEGEND_1999, wallet.tier)
-
-        // 5. Stress: purchase 10 consecutive 50-credit refills
+        // 5. Stress: purchase 10 consecutive 15-credit refills
         for (i in 1..10) {
-            wallet = applySkuPurchase(wallet, PlayStoreSkus.REFILL_50.skuId)
+            wallet = applySkuPurchase(wallet, PlayStoreSkus.REFILL_15.skuId)
         }
-        assertEquals(415 + 500, wallet.aiCredits)
+        assertEquals(235 + 150, wallet.aiCredits)
         assertEquals(14, wallet.purchasedHistory.size)
     }
 
@@ -108,7 +108,7 @@ class Milestone2AdversarialStressTest {
         // Tier must remain All-City Legend, credits still granted (+75)
         assertEquals(SubscriptionTier.ALL_CITY_LEGEND_1999, wallet.tier)
         assertTrue("Tier must not downgrade to STREET_KING", wallet.isLegendTier)
-        assertEquals(110 + 75, wallet.aiCredits)
+        assertEquals(100 + 75, wallet.aiCredits)
     }
 
     @Test
@@ -174,7 +174,7 @@ class Milestone2AdversarialStressTest {
             val prefs = context.getSharedPreferences("graffiti_creator_prefs", Context.MODE_PRIVATE)
             assertEquals(SubscriptionTier.ALL_CITY_LEGEND_1999.name, prefs.getString("subscription_tier", null))
             assertTrue(prefs.getBoolean("is_pro_subscribed", false))
-            assertEquals(110, prefs.getInt("wallet_ai_credits", 0))
+            assertEquals(100, prefs.getInt("wallet_ai_credits", 0))
         } finally {
             controller.pause().stop().destroy()
         }

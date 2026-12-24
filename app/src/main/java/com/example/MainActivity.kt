@@ -23,6 +23,7 @@ import com.example.ui.GraffitiScreen
 import com.example.ui.GraffitiViewModel
 import com.example.ui.GraffitiViewModelFactory
 import com.example.ui.theme.MyApplicationTheme
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 import com.revenuecat.purchases.LogHandler
@@ -61,20 +62,33 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         activeInstance = java.lang.ref.WeakReference(this)
-        applyWindowSecure(!viewModel.hasPaidAccess.value)
 
-        // Dynamically update FLAG_SECURE whenever paid access changes (e.g. purchase/restore/expiry)
+        // STEP 1: Configure App Check with launch intent BEFORE accessing ViewModel or any Firebase operations
+        configureAppCheck(this, intent)
+        com.example.engage.EngageDeepLinkRouter.dispatch(intent)
+
+        com.example.data.FlagSecureRemoteConfig.initializeAndFetch()
+
+        applyWindowSecure(
+            com.example.data.FlagSecureRemoteConfig.resolveWindowSecure(
+                mode = com.example.data.FlagSecureRemoteConfig.modeFlow.value,
+                hasPaidAccess = viewModel.hasPaidAccess.value
+            )
+        )
+
+        // Dynamically update FLAG_SECURE whenever paid access or Remote Config flag_secure_mode changes
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.hasPaidAccess.collect { hasPaid ->
-                    applyWindowSecure(!hasPaid)
+                combine(
+                    viewModel.hasPaidAccess,
+                    com.example.data.FlagSecureRemoteConfig.modeFlow
+                ) { hasPaid, mode ->
+                    com.example.data.FlagSecureRemoteConfig.resolveWindowSecure(mode, hasPaid)
+                }.collect { shouldSecure ->
+                    applyWindowSecure(shouldSecure)
                 }
             }
         }
-
-        // STEP 1: Configure App Check with launch intent before any UI or Firebase operations
-        configureAppCheck(this, intent)
-        com.example.engage.EngageDeepLinkRouter.dispatch(intent)
 
         val hasGooglePlayStore = try {
             packageManager.getPackageInfo("com.android.vending", 0) != null
@@ -106,12 +120,17 @@ class MainActivity : ComponentActivity() {
 
             if (hasGooglePlayStore) {
                 if (!Purchases.isConfigured) {
-                    Purchases.configure(
-                        PurchasesConfiguration.Builder(
-                            this,
-                            com.example.billing.GraffitiBillingManager.REVENUECAT_PUBLIC_API_KEY
-                        ).build()
+                    val rcBuilder = PurchasesConfiguration.Builder(
+                        this,
+                        com.example.billing.GraffitiBillingManager.REVENUECAT_PUBLIC_API_KEY
                     )
+                    val signedInUid = runCatching { com.example.auth.AuthManager.currentUser?.uid }
+                        .getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                    if (signedInUid != null) {
+                        rcBuilder.appUserID(signedInUid)
+                    }
+                    Purchases.configure(rcBuilder.build())
                 }
                 if (Purchases.isConfigured) {
                     Purchases.sharedInstance.getCustomerInfoWith(
@@ -131,6 +150,7 @@ class MainActivity : ComponentActivity() {
                                             } else if (com.example.billing.GraffitiBillingManager.hasLocalPaidCreditPack(applicationContext)) {
                                                 viewModel.reloadWalletFromPrefs()
                                             }
+                                            viewModel.syncSignedInAccountWallet()
                                         }
                                         is com.example.billing.PlayPurchaseVerificationResult.Unavailable -> {
                                             android.util.Log.w("MainActivity", "Play Billing check unavailable (${result.reason}); keeping cached entitlement state")
@@ -146,6 +166,7 @@ class MainActivity : ComponentActivity() {
                             val hasPaidNonSub = com.example.billing.GraffitiBillingManager.hasPaidConsumableTransaction(customerInfo)
                             if (hasRcActive || hasPaidNonSub) {
                                 viewModel.updateSubscriptionFromCustomerInfo(customerInfo)
+                                viewModel.syncSignedInAccountWallet()
                             } else {
                                 // Double-check Google Play BillingClient directly before revoking VIP so valid Play purchases are never lost
                                 com.example.billing.GraffitiBillingManager.verifyActivePlayPurchasesResult(
@@ -160,11 +181,14 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                     viewModel.setSubscriptionTier(verifiedTier)
                                                 } else {
-                                                    viewModel.revokePro()
+                                                    if (com.example.auth.AuthManager.currentUser == null) {
+                                                        viewModel.revokePro()
+                                                    }
                                                     if (com.example.billing.GraffitiBillingManager.hasLocalPaidCreditPack(applicationContext)) {
                                                         viewModel.reloadWalletFromPrefs()
                                                     }
                                                 }
+                                                viewModel.syncSignedInAccountWallet(verifiedPlayTier = verifiedTier, allowRevokeIfCloudFree = true)
                                             }
                                             is com.example.billing.PlayPurchaseVerificationResult.Unavailable -> {
                                                 android.util.Log.w("MainActivity", "Play Billing unavailable (${result.reason}); skipping revokePro to protect valid purchases")
@@ -178,6 +202,7 @@ class MainActivity : ComponentActivity() {
                 }
             } else {
                 android.util.Log.d("MainActivity", "Running on environment without Google Play Store")
+                viewModel.syncSignedInAccountWallet()
             }
         } catch (e: Exception) {
             android.util.Log.w("MainActivity", "RevenueCat initialization notice: ${e.message}")

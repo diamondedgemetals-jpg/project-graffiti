@@ -1,7 +1,22 @@
+
+
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Project Graffiti Firebase Schema Blueprint",
   "entities": {
+    "UserProfile": {
+      "collection": "users/{userId}/profile",
+      "description": "User artist profile (display name / tag, email, sign-in provider) stored at users/{userId}/profile/info",
+      "fields": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "authProvider": { "type": "string" },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["uid", "displayName", "email", "authProvider", "createdAt", "updatedAt"]
+    },
     "Creation": {
       "collection": "users/{userId}/creations",
       "description": "Graffiti artwork created and saved by the user in their Blackbook (reconciled with GraffitiRepository.syncSingleToCloud)",

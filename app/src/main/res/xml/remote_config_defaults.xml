@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<defaultsMap>
+    <entry>
+        <key>flag_secure_mode</key>
+        <value>free_only</value>
+    </entry>
+</defaultsMap>

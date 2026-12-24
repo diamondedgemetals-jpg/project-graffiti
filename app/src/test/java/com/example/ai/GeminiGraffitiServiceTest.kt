@@ -3,6 +3,8 @@ package com.example.ai
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.model.GraffitiConfig
+import com.example.model.MascotPosition
+import com.example.model.WallType
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import kotlinx.coroutines.runBlocking
@@ -36,7 +38,7 @@ class GeminiGraffitiServiceTest {
     @Test
     fun testModelConstants() {
         assertEquals("gemini-3.5-flash-lite", GeminiGraffitiService.MODEL)
-        assertEquals("gemini-3.5-flash-lite", GeminiGraffitiService.MODEL_FALLBACK)
+        assertEquals("gemini-2.5-flash", GeminiGraffitiService.MODEL_FALLBACK)
     }
 
     @Test
@@ -92,5 +94,47 @@ class GeminiGraffitiServiceTest {
         assertTrue("suggestGraffitiTags must fail rather than silently falling back", result.isFailure)
         assertEquals(AI_UNAVAILABLE_MESSAGE, result.exceptionOrNull()?.message)
         assertFalse(GeminiGraffitiService.lastCallWasRealAi)
+    }
+
+    @Test
+    fun testParseDesignObjectJsonMapsValidAndLegacyEnumsAndSplats() {
+        val validJson = """
+            {
+              "tagText": "BURNER",
+              "styleTitle": "Brick Alley Piece",
+              "description": "Sharp chrome burner",
+              "artistAdvice": "Use skinny cap",
+              "fontStyle": "DON_GRAFFITI",
+              "fillColorIndex": 3,
+              "isGradient": true,
+              "gradientColorIndex": 1,
+              "outlineColorIndex": 0,
+              "wallType": "RED_BRICK",
+              "mascot": "SPRAY_CAN",
+              "mascotPosition": "LEFT",
+              "outlineThickness": 18,
+              "shadowDepth": 20,
+              "highlights": true,
+              "drips": false,
+              "splats": false
+            }
+        """.trimIndent()
+        val parsed = GeminiGraffitiService.parseDesignObjectJson(validJson)
+        assertNotNull(parsed)
+        assertEquals(WallType.RED_BRICK, parsed!!.wallType)
+        assertEquals(MascotPosition.LEFT, parsed.mascotPosition)
+        assertFalse(parsed.splats)
+
+        val legacyJson = """
+            {
+              "tagText": "LEGACY",
+              "wallType": "BRICK_WAREHOUSE",
+              "mascotPosition": "TOP_LEFT"
+            }
+        """.trimIndent()
+        val legacyParsed = GeminiGraffitiService.parseDesignObjectJson(legacyJson)
+        assertNotNull(legacyParsed)
+        assertEquals(WallType.AGED_BRICK, legacyParsed!!.wallType)
+        assertEquals(MascotPosition.LEFT, legacyParsed.mascotPosition)
     }
 }

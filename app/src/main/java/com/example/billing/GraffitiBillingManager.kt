@@ -19,7 +19,9 @@ import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryProductDetailsResult
 import com.android.billingclient.api.QueryPurchasesParams
 import com.example.BuildConfig
+import com.example.auth.AuthManager
 import com.example.data.TokenMonitoringService
+import com.example.data.UserAccountRepository
 import com.example.model.MonetizationStore
 import com.example.model.PlayStoreSkus
 import com.example.model.SubscriptionTier
@@ -37,6 +39,7 @@ import com.revenuecat.purchases.PurchasesErrorCode
 import com.revenuecat.purchases.getCustomerInfoWith
 import com.revenuecat.purchases.getOfferingsWith
 import com.revenuecat.purchases.interfaces.GetStoreProductsCallback
+import com.revenuecat.purchases.interfaces.LogInCallback
 import com.revenuecat.purchases.interfaces.PurchaseCallback
 import com.revenuecat.purchases.interfaces.ReceiveCustomerInfoCallback
 import com.revenuecat.purchases.models.GoogleSubscriptionOption
@@ -98,7 +101,7 @@ sealed class PlayPurchaseVerificationResult {
  * Supports Hybrid Monetization:
  * - Auto-renewing Annual Subscriptions (`SUBS`): `annual_street_king_499`, `annual_all_city_legend_999`
  * - Single One-Time Lifetime Pass (`INAPP`): `lifetime_all_city_legend_2199` ($21.99)
- * - Consumable AI Paint Refills (`INAPP`): `credits_refill_50_299`, `credits_refill_180_699`
+ * - Consumable AI Paint Refills (`INAPP`): `credits_refill_15_299`, `credits_refill_45_699` (legacy aliases: `credits_refill_50_299`, `credits_refill_180_699`)
  *
  * Entitlements and credits are granted ONLY after Google Play confirms a completed purchase
  * (`PurchaseState.PURCHASED` / RevenueCat `onCompleted`). If RevenueCat's backend or Offerings are not yet
@@ -118,6 +121,13 @@ object GraffitiBillingManager {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val tokenDedupeLock = Any()
+
+    /**
+     * Optional hook notified whenever a verified Google Play purchase token is recorded so
+     * callers (e.g., GraffitiViewModel) can immediately push it to Firebase Cloud Functions.
+     */
+    @Volatile
+    var onVerifiedPurchaseTokenRecorded: ((skuId: String, purchaseToken: String) -> Unit)? = null
 
     /**
      * When true, purchases on devices without Google Play / RevenueCat are simulated locally.
@@ -147,16 +157,16 @@ object GraffitiBillingManager {
         PlayStoreSkus.ANNUAL_STREET_KING.skuId,         // "annual_street_king_499"
         PlayStoreSkus.ANNUAL_ALL_CITY_LEGEND.skuId,     // "annual_all_city_legend_999"
         PlayStoreSkus.LIFETIME_ALL_CITY_LEGEND.skuId,   // "lifetime_all_city_legend_2199"
-        PlayStoreSkus.REFILL_50.skuId,                  // "credits_refill_50_299"
-        PlayStoreSkus.REFILL_180.skuId                  // "credits_refill_180_699"
+        PlayStoreSkus.REFILL_15.skuId,                  // "credits_refill_15_299"
+        PlayStoreSkus.REFILL_45.skuId                   // "credits_refill_45_699"
     )
 
     internal val LEGACY_SKU_ALIASES: Map<String, List<String>> = mapOf(
         PlayStoreSkus.ANNUAL_STREET_KING.skuId to listOf("lifetime_street_king_999", "graffiti_packout_pro"),
         PlayStoreSkus.ANNUAL_ALL_CITY_LEGEND.skuId to listOf("graffiti_pro_plus"),
         PlayStoreSkus.LIFETIME_ALL_CITY_LEGEND.skuId to listOf("lifetime_all_city_legend_1999", "graffiti_pro_plus"),
-        PlayStoreSkus.REFILL_50.skuId to emptyList(),
-        PlayStoreSkus.REFILL_180.skuId to emptyList()
+        PlayStoreSkus.REFILL_15.skuId to emptyList(),
+        PlayStoreSkus.REFILL_45.skuId to emptyList()
     )
 
     fun resolveSkuCandidates(skuId: String): List<String> {
@@ -291,11 +301,15 @@ object GraffitiBillingManager {
                     .putString(PREF_KEY_CREDITED_PURCHASE_TOKENS, updated.joinToString(","))
                     .apply()
                 recordPurchaseTokenMonitoringEvent(context, skuId, cleanToken)
+                UserAccountRepository.queuePendingPlayPurchase(context, skuId, cleanToken)
+                onVerifiedPurchaseTokenRecorded?.invoke(skuId.substringBefore(':').trim(), cleanToken)
                 true
             } catch (e: Exception) {
                 Log.w(TAG, "Token dedupe persistence notice: ${e.message}")
                 persistPurchaseLocally(context, skuId)
                 recordPurchaseTokenMonitoringEvent(context, skuId, cleanToken)
+                UserAccountRepository.queuePendingPlayPurchase(context, skuId, cleanToken)
+                onVerifiedPurchaseTokenRecorded?.invoke(skuId.substringBefore(':').trim(), cleanToken)
                 true
             }
         }
@@ -433,7 +447,9 @@ object GraffitiBillingManager {
             clean == "lifetime_all_city_legend_1999" ||
             clean == "lifetime_street_king_999" ||
             clean == "graffiti_packout_pro" ||
-            clean == "graffiti_pro_plus"
+            clean == "graffiti_pro_plus" ||
+            clean == PlayStoreSkus.REFILL_50.skuId ||
+            clean == PlayStoreSkus.REFILL_180.skuId
     }
 
     fun isLifetimeSku(skuId: String): Boolean {
@@ -447,7 +463,9 @@ object GraffitiBillingManager {
 
     fun isConsumableSku(skuId: String): Boolean {
         val clean = skuId.substringBefore(':')
-        return clean == PlayStoreSkus.REFILL_50.skuId ||
+        return clean == PlayStoreSkus.REFILL_15.skuId ||
+            clean == PlayStoreSkus.REFILL_45.skuId ||
+            clean == PlayStoreSkus.REFILL_50.skuId ||
             clean == PlayStoreSkus.REFILL_180.skuId
     }
 
@@ -567,13 +585,85 @@ object GraffitiBillingManager {
         if (isRevenueCatConfigured()) return true
         if (!isPlayStoreAvailable(context)) return false
         return try {
-            Purchases.configure(
-                PurchasesConfiguration.Builder(context.applicationContext, REVENUECAT_PUBLIC_API_KEY).build()
-            )
+            val builder = PurchasesConfiguration.Builder(context.applicationContext, REVENUECAT_PUBLIC_API_KEY)
+            val signedInUid = runCatching { AuthManager.currentUser?.uid }.getOrNull()?.takeIf { it.isNotBlank() }
+            if (signedInUid != null) {
+                builder.appUserID(signedInUid)
+            }
+            Purchases.configure(builder.build())
             Purchases.isConfigured
         } catch (t: Throwable) {
             Log.w(TAG, "Lazy RevenueCat configure notice: ${t.message}")
             false
+        }
+    }
+
+    /**
+     * Links the RevenueCat SDK customer identity to the authenticated Firebase [firebaseUid]
+     * so subscriptions and lifetime passes follow the user's account across logins and devices.
+     */
+    fun loginRevenueCatUser(
+        context: Context,
+        firebaseUid: String,
+        onComplete: (CustomerInfo?) -> Unit = {}
+    ) {
+        val cleanUid = firebaseUid.trim()
+        if (cleanUid.isEmpty() || !ensureRevenueCatConfigured(context)) {
+            onComplete(null)
+            return
+        }
+        try {
+            Purchases.sharedInstance.logIn(
+                cleanUid,
+                object : LogInCallback {
+                    override fun onReceived(customerInfo: CustomerInfo, created: Boolean) {
+                        Log.d(TAG, "RevenueCat logIn succeeded for uid (created=$created)")
+                        onComplete(customerInfo)
+                    }
+
+                    override fun onError(error: PurchasesError) {
+                        Log.w(TAG, "RevenueCat logIn notice (${error.code}): ${error.message}")
+                        onComplete(null)
+                    }
+                }
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "RevenueCat logIn exception: ${t.message}")
+            onComplete(null)
+        }
+    }
+
+    /**
+     * Detaches the current RevenueCat user when signing out so the next user on this device
+     * starts cleanly without inheriting the previous user's identity.
+     */
+    fun logoutRevenueCatUser(
+        context: Context,
+        onComplete: () -> Unit = {}
+    ) {
+        if (!isRevenueCatConfigured()) {
+            onComplete()
+            return
+        }
+        try {
+            if (Purchases.sharedInstance.isAnonymous) {
+                onComplete()
+                return
+            }
+            Purchases.sharedInstance.logOut(object : ReceiveCustomerInfoCallback {
+                override fun onReceived(customerInfo: CustomerInfo) {
+                    Log.d(TAG, "RevenueCat logOut succeeded")
+                    onComplete()
+                }
+
+                override fun onError(error: PurchasesError) {
+                    Log.w(TAG, "RevenueCat logOut notice (${error.code}): ${error.message}")
+                    onComplete()
+                }
+            })
+        } catch (t: Throwable) {
+            Log.w(TAG, "RevenueCat logOut exception: ${t.message}")
+            onComplete()
         }
     }
 
@@ -1474,6 +1564,15 @@ object GraffitiBillingManager {
                     val flowParamsBuilder = BillingFlowParams.newBuilder()
                         .setProductDetailsParamsList(listOf(productParamsBuilder.build()))
 
+                    runCatching { AuthManager.currentUser?.uid }
+                        .getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { uid ->
+                            flowParamsBuilder.setObfuscatedAccountId(
+                                UserAccountRepository.computeObfuscatedAccountId(uid)
+                            )
+                        }
+
                     if (hasReplacementSub) {
                         flowParamsBuilder.setSubscriptionUpdateParams(
                             BillingFlowParams.SubscriptionUpdateParams.newBuilder()
@@ -1784,8 +1883,8 @@ object GraffitiBillingManager {
                 val legacyAliasIds = LEGACY_SKU_ALIASES.values.flatten().distinct()
                 val inappQueryIds = (listOf(
                     PlayStoreSkus.LIFETIME_ALL_CITY_LEGEND.skuId,
-                    PlayStoreSkus.REFILL_50.skuId,
-                    PlayStoreSkus.REFILL_180.skuId
+                    PlayStoreSkus.REFILL_15.skuId,
+                    PlayStoreSkus.REFILL_45.skuId
                 ) + legacyAliasIds).distinct()
 
                 fun continueWithSubs(
@@ -1968,16 +2067,24 @@ object GraffitiBillingManager {
                         )
                     }
 
-                    val activeSubIds = subsPurchases
+                    val activeSubPurchases = subsPurchases
                         .filter { it.purchaseState == Purchase.PurchaseState.PURCHASED && !it.isSuspended }
-                        .also { list ->
-                            list.filter { !it.isAcknowledged }.forEach { unack ->
-                                val subSku = unack.products.firstOrNull()?.substringBefore(':') ?: "sub"
-                                acknowledgePurchaseWithRetry(client, unack.purchaseToken, subSku, retriesRemaining = 1) { ackOk ->
-                                    if (ackOk) syncWithRevenueCatAsync(context.applicationContext)
-                                }
+                    activeSubPurchases.forEach { activeSub ->
+                        val subSku = activeSub.products.firstOrNull()?.substringBefore(':') ?: "sub"
+                        if (activeSub.purchaseToken.isNotBlank() && PlayStoreSkus.isKnownSku(subSku)) {
+                            UserAccountRepository.queuePendingPlayPurchase(
+                                context.applicationContext,
+                                subSku,
+                                activeSub.purchaseToken
+                            )
+                        }
+                        if (!activeSub.isAcknowledged) {
+                            acknowledgePurchaseWithRetry(client, activeSub.purchaseToken, subSku, retriesRemaining = 1) { ackOk ->
+                                if (ackOk) syncWithRevenueCatAsync(context.applicationContext)
                             }
                         }
+                    }
+                    val activeSubIds = activeSubPurchases
                         .flatMap { it.products }
                         .map { it.substringBefore(':') }
                         .toSet()
@@ -2000,12 +2107,17 @@ object GraffitiBillingManager {
                             if (isConsumableSku(prodId)) p to prodId else null
                         }
 
-                        // Acknowledge unacknowledged non-consumable lifetime passes
+                        // Acknowledge unacknowledged non-consumable lifetime passes and queue verified lifetime tokens for cloud wallet sync
                         purchasedInapp.forEach { p ->
                             val prodId = p.products.firstOrNull()?.substringBefore(':') ?: ""
-                            if (!isConsumableSku(prodId) && !p.isAcknowledged) {
-                                acknowledgePurchaseWithRetry(client, p.purchaseToken, prodId, retriesRemaining = 1) { ackOk ->
-                                    if (ackOk) syncWithRevenueCatAsync(appContext)
+                            if (!isConsumableSku(prodId)) {
+                                if (isLifetimeSku(prodId) && p.purchaseToken.isNotBlank()) {
+                                    UserAccountRepository.queuePendingPlayPurchase(appContext, prodId, p.purchaseToken)
+                                }
+                                if (!p.isAcknowledged) {
+                                    acknowledgePurchaseWithRetry(client, p.purchaseToken, prodId, retriesRemaining = 1) { ackOk ->
+                                        if (ackOk) syncWithRevenueCatAsync(appContext)
+                                    }
                                 }
                             }
                         }

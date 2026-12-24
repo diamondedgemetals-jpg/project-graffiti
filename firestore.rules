@@ -6,6 +6,14 @@ service cloud.firestore {
     // Assumed Data Model
     // ===============================================================
     //
+    // Collection: users/{userId}/profile/{docId}
+    //   User-owned artist profile (singleton document ID: 'info'). Contains PII (email);
+    //   strictly private to the authenticated owner.
+    //   Fields: uid (string, == userId, immutable), displayName (string, 1..40 chars),
+    //     email (string, 0..160 chars), authProvider (string: 'google' | 'password' | 'unknown'),
+    //     createdAt (int, > 0, immutable), updatedAt (int, >= createdAt)
+    //   Immutable fields: uid, createdAt
+    //
     // Collection: users/{userId}/wallet/{docId}
     //   Server-authoritative wallet state written only via Cloud Functions Admin SDK.
     //   Client reads own wallet; all client writes denied.
@@ -63,6 +71,21 @@ service cloud.firestore {
     // ===============================================================
     // Domain Validators
     // ===============================================================
+
+    function isValidUserProfile(userId) {
+      let allowed = [
+        'uid', 'displayName', 'email', 'authProvider', 'createdAt', 'updatedAt'
+      ];
+      let d = request.resource.data;
+      return hasOnlyAllowedFields(allowed)
+        && hasRequiredFields(allowed)
+        && d.uid is string && d.uid == userId
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 40
+        && d.email is string && d.email.size() <= 160
+        && d.authProvider is string && d.authProvider in ['google', 'password', 'unknown']
+        && d.createdAt is int && d.createdAt > 0
+        && d.updatedAt is int && d.updatedAt >= d.createdAt;
+    }
 
     function isValidClientTokenEvent(userId, eventId) {
       let allowed = [
@@ -164,6 +187,16 @@ service cloud.firestore {
     // ===============================================================
     // Collection Rules
     // ===============================================================
+
+    match /users/{userId}/profile/{docId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && docId == 'info' && isValidUserProfile(userId);
+      allow update: if isOwner(userId)
+        && docId == 'info'
+        && isValidUserProfile(userId)
+        && areImmutableFieldsUnchanged(['uid', 'createdAt']);
+      allow delete: if isOwner(userId) && docId == 'info';
+    }
 
     match /users/{userId}/wallet/{docId} {
       allow read: if isOwner(userId);

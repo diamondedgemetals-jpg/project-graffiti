@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
@@ -82,7 +83,10 @@ fun ProSubscriptionDialog(
     isAdFree: Boolean = wallet.isAdFree,
     onSubmitReviewerCode: ((String) -> Boolean)? = null,
     initialShowReviewerCode: Boolean = false,
-    isPurchasing: Boolean = false
+    isPurchasing: Boolean = false,
+    accountDisplayName: String? = null,
+    accountEmail: String? = null,
+    onOpenAccountLogin: (() -> Unit)? = null
 ) {
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
     var apiKeyInput by remember(wallet.customGeminiApiKey) { mutableStateOf(wallet.customGeminiApiKey) }
@@ -109,13 +113,13 @@ fun ProSubscriptionDialog(
         PlayStoreSkus.LIFETIME_ALL_CITY_LEGEND.skuId,
         PlayStoreSkus.LIFETIME_ALL_CITY_LEGEND.priceDisplay
     )
-    val refill50Price = storeCatalog.priceOrFallback(
-        PlayStoreSkus.REFILL_50.skuId,
-        PlayStoreSkus.REFILL_50.priceDisplay
+    val refill15Price = storeCatalog.priceOrFallback(
+        PlayStoreSkus.REFILL_15.skuId,
+        PlayStoreSkus.REFILL_15.priceDisplay
     )
-    val refill180Price = storeCatalog.priceOrFallback(
-        PlayStoreSkus.REFILL_180.skuId,
-        PlayStoreSkus.REFILL_180.priceDisplay
+    val refill45Price = storeCatalog.priceOrFallback(
+        PlayStoreSkus.REFILL_45.skuId,
+        PlayStoreSkus.REFILL_45.priceDisplay
     )
 
     Dialog(
@@ -211,6 +215,56 @@ fun ProSubscriptionDialog(
                         onClick = { selectedTab = PaywallTab.BYOK },
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                // Account Status Banner (keeps purchases & tokens tied to Firebase account)
+                if (onOpenAccountLogin != null) {
+                    val isSignedIn = !accountDisplayName.isNullOrBlank() || !accountEmail.isNullOrBlank()
+                    val accountSummary = accountDisplayName?.takeIf { it.isNotBlank() }
+                        ?: accountEmail?.substringBefore('@')
+                        ?: "Artist"
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(if (isSignedIn) Color(0xFF10242A) else Color(0xFF261E14))
+                            .clickable { onOpenAccountLogin() }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .testTag("banner_paywall_account")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AccountCircle,
+                                contentDescription = null,
+                                tint = if (isSignedIn) Color(0xFF8CFF50) else Color(0xFFFACC15),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isSignedIn) {
+                                    "Signed in as $accountSummary • Plan & tokens saved to Firebase"
+                                } else {
+                                    "Sign in to keep your subscription & tokens across devices"
+                                },
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isSignedIn) Color(0xFFD8F3DC) else Color(0xFFFDE68A),
+                                lineHeight = 14.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isSignedIn) "PROFILE" else "SIGN IN",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (isSignedIn) Color(0xFF00DCFF) else Color(0xFFFACC15),
+                            modifier = Modifier.testTag("btn_paywall_sign_in")
+                        )
+                    }
                 }
 
                 // Pinned status & diagnostics banners above scroll area so errors/feedback are always visible
@@ -382,11 +436,11 @@ fun ProSubscriptionDialog(
 
                             PlanOptionCard(
                                 title = "All-City Legend Pass (Lifetime)",
-                                badge = "BEST VALUE • ONE-TIME",
+                                badge = "ULTIMATE LIFETIME • PAY ONCE",
                                 priceLabel = "$lifetimeLegendPrice once",
                                 accentColor = Color(0xFFFFDC00),
                                 features = listOf(
-                                    "+110 Nano Banana 2.1 AI Paint Credits",
+                                    "+100 Nano Banana 2.1 AI Paint Credits",
                                     "100% Ad-Free + Blueprint Mixer + Commercial Rights",
                                     "HD Save, Clear Sticker, 6-Up A4 PDF & Blackbook",
                                     "Lifts screenshot block + BYOK Unlimited Mode"
@@ -408,11 +462,11 @@ fun ProSubscriptionDialog(
 
                             PlanOptionCard(
                                 title = "All-City Legend Annual",
-                                badge = "AD-FREE • YEARLY",
+                                badge = "MOST POPULAR • SAVE 55%",
                                 priceLabel = "$annualLegendPrice/yr",
                                 accentColor = Color(0xFF00DCFF),
                                 features = listOf(
-                                    "+110 Nano Banana 2.1 AI Paint Credits/yr",
+                                    "+55 Nano Banana 2.1 AI Paint Credits/yr",
                                     "100% Ad-Free + Blueprint Mixer + Commercial Rights",
                                     "HD Save, Clear Sticker, 6-Up A4 PDF & Blackbook",
                                     "Lifts screenshot block + BYOK Unlimited Mode"
@@ -438,7 +492,7 @@ fun ProSubscriptionDialog(
                                 priceLabel = "$annualKingPrice/yr",
                                 accentColor = Color(0xFFFF50B4),
                                 features = listOf(
-                                    "+45 Nano Banana 2.1 AI Paint Credits/yr",
+                                    "+25 Nano Banana 2.1 AI Paint Credits/yr",
                                     "100% Ad-Free + All Pro Spray Caps, Fonts, Mascots & Walls",
                                     "HD Save, Clear Sticker, 6-Up A4 PDF & Blackbook",
                                     "Lifts screenshot block + BYOK Unlimited Mode"
@@ -470,38 +524,38 @@ fun ProSubscriptionDialog(
                             PlanOptionCard(
                                 title = "Pro Crate AI Spray Cans",
                                 badge = "BEST REFILL VALUE",
-                                priceLabel = refill180Price,
+                                priceLabel = refill45Price,
                                 accentColor = Color(0xFF00DCFF),
                                 features = listOf(
-                                    "+180 Instant Nano Banana 2.1 AI Credits",
+                                    "+45 Instant Nano Banana 2.1 AI Credits",
                                     "Credits never expire + removes ads, unlocks save & screenshots"
                                 ),
-                                buttonText = if (isPurchasing) "OPENING PLAY..." else "BUY +180 CANS ($refill180Price)",
-                                buttonTag = "btn_buy_refill_180",
+                                buttonText = if (isPurchasing) "OPENING PLAY..." else "BUY +45 CANS ($refill45Price)",
+                                buttonTag = "btn_buy_refill_45",
                                 enabled = !isPurchasing,
                                 onClick = {
                                     statusMessage = null
-                                    onPurchaseSku(PlayStoreSkus.REFILL_180.skuId)
+                                    onPurchaseSku(PlayStoreSkus.REFILL_45.skuId)
                                 }
                             )
 
                             Spacer(modifier = Modifier.height(12.dp))
 
                             PlanOptionCard(
-                                title = "6-Pack AI Spray Cans",
+                                title = "Starter AI Spray Pack",
                                 badge = "INSTANT TOP-UP",
-                                priceLabel = refill50Price,
+                                priceLabel = refill15Price,
                                 accentColor = Color(0xFFFFDC00),
                                 features = listOf(
-                                    "+50 Instant Nano Banana 2.1 AI Credits",
+                                    "+15 Instant Nano Banana 2.1 AI Credits",
                                     "Credits never expire + removes ads, unlocks save & screenshots"
                                 ),
-                                buttonText = if (isPurchasing) "OPENING PLAY..." else "BUY +50 CANS ($refill50Price)",
-                                buttonTag = "btn_buy_refill_50",
+                                buttonText = if (isPurchasing) "OPENING PLAY..." else "BUY +15 CANS ($refill15Price)",
+                                buttonTag = "btn_buy_refill_15",
                                 enabled = !isPurchasing,
                                 onClick = {
                                     statusMessage = null
-                                    onPurchaseSku(PlayStoreSkus.REFILL_50.skuId)
+                                    onPurchaseSku(PlayStoreSkus.REFILL_15.skuId)
                                 }
                             )
 

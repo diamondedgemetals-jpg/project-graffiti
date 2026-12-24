@@ -139,18 +139,18 @@ class Milestone1EmpiricalChallengerTest {
         assertFalse(wallet.isLegendTier)
         assertEquals("230 + 75 = 305", 305, wallet.aiCredits)
 
-        // 4. Upgrade to All-City Legend ($21.99 -> +110 credits)
+        // 4. Upgrade to All-City Legend ($21.99 -> +100 credits)
         wallet = applySkuPurchase(wallet, PlayStoreSkus.LIFETIME_ALL_CITY_LEGEND.skuId)
         assertEquals(SubscriptionTier.ALL_CITY_LEGEND_1999, wallet.tier)
         assertTrue(wallet.isProUnlocked)
         assertTrue(wallet.isLegendTier)
-        assertEquals("305 + 110 = 415", 415, wallet.aiCredits)
+        assertEquals("305 + 100 = 405", 405, wallet.aiCredits)
 
         // 5. Adversarial: User subsequently re-triggers Street King purchase.
         // It must NOT downgrade the tier from ALL_CITY_LEGEND_1999 to STREET_KING_999!
         wallet = applySkuPurchase(wallet, PlayStoreSkus.LIFETIME_STREET_KING.skuId)
         assertEquals("Tier must NOT downgrade from Legend to Street King", SubscriptionTier.ALL_CITY_LEGEND_1999, wallet.tier)
-        assertEquals("Credits still awarded: 415 + 75 = 490", 490, wallet.aiCredits)
+        assertEquals("Credits still awarded: 405 + 75 = 480", 480, wallet.aiCredits)
 
         // 6. Unknown SKU must be safely ignored
         val beforeInvalid = wallet

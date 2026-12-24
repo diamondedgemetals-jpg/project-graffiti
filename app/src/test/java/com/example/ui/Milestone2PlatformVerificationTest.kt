@@ -58,8 +58,8 @@ class Milestone2PlatformVerificationTest {
         assertTrue("Must support annual_all_city_legend_999", skus.contains(PlayStoreSkus.ANNUAL_ALL_CITY_LEGEND.skuId))
         assertTrue("Must support single lifetime tier lifetime_all_city_legend_2199", skus.contains(PlayStoreSkus.LIFETIME_ALL_CITY_LEGEND.skuId))
         assertFalse("Active SKU list must NOT expose second lifetime tier", skus.contains("lifetime_street_king_999"))
-        assertTrue("Must support credits_refill_50_299", skus.contains(PlayStoreSkus.REFILL_50.skuId))
-        assertTrue("Must support credits_refill_180_699", skus.contains(PlayStoreSkus.REFILL_180.skuId))
+        assertTrue("Must support credits_refill_15_299", skus.contains(PlayStoreSkus.REFILL_15.skuId))
+        assertTrue("Must support credits_refill_45_699", skus.contains(PlayStoreSkus.REFILL_45.skuId))
 
         assertEquals("lifetime_all_city_legend_2199", PlayStoreSkus.LIFETIME_ALL_CITY_LEGEND.skuId)
         assertEquals("$21.99", PlayStoreSkus.LIFETIME_ALL_CITY_LEGEND.priceDisplay)
@@ -68,6 +68,8 @@ class Milestone2PlatformVerificationTest {
         assertTrue(GraffitiBillingManager.isTestSku("annual_street_king_499:annual-base"))
         assertTrue(GraffitiBillingManager.isTestSku("annual_all_city_legend_999:annual-base"))
         assertTrue(GraffitiBillingManager.isTestSku("lifetime_all_city_legend_2199"))
+        assertTrue(GraffitiBillingManager.isTestSku("credits_refill_15_299"))
+        assertTrue(GraffitiBillingManager.isTestSku("credits_refill_45_699"))
         // Backward compatibility for legacy restores
         assertTrue(GraffitiBillingManager.isTestSku("lifetime_street_king_999"))
         assertTrue(GraffitiBillingManager.isTestSku("lifetime_all_city_legend_1999"))
@@ -86,7 +88,7 @@ class Milestone2PlatformVerificationTest {
         assertTrue(annualKingWallet.isProUnlocked)
         assertTrue(annualKingWallet.hasPaidAccess)
         assertFalse(annualKingWallet.isLegendTier)
-        assertEquals(45, annualKingWallet.aiCredits)
+        assertEquals(25, annualKingWallet.aiCredits)
 
         // Upgrade to Annual All-City Legend
         val annualLegendWallet = GraffitiBillingManager.persistPurchaseLocally(
@@ -96,7 +98,7 @@ class Milestone2PlatformVerificationTest {
         assertEquals(SubscriptionTier.ALL_CITY_LEGEND_ANNUAL, annualLegendWallet.tier)
         assertTrue(annualLegendWallet.isProUnlocked)
         assertTrue(annualLegendWallet.isLegendTier)
-        assertEquals(45 + 110, annualLegendWallet.aiCredits)
+        assertEquals(25 + 55, annualLegendWallet.aiCredits)
 
         // Verify ViewModel expiry safety: expired annual in allPurchasedProductIds ONLY must revert to FREE
         if (com.google.firebase.FirebaseApp.getApps(context).isEmpty()) {
@@ -151,33 +153,33 @@ class Milestone2PlatformVerificationTest {
         assertEquals(SubscriptionTier.ALL_CITY_LEGEND_1999, nextWallet.tier)
         assertTrue(nextWallet.isProUnlocked)
         assertTrue(nextWallet.isLegendTier)
-        assertEquals(110, nextWallet.aiCredits)
+        assertEquals(100, nextWallet.aiCredits)
 
         val prefs = context.getSharedPreferences("graffiti_creator_prefs", Context.MODE_PRIVATE)
         assertEquals(SubscriptionTier.ALL_CITY_LEGEND_1999.name, prefs.getString("subscription_tier", null))
         assertTrue(prefs.getBoolean("is_pro_subscribed", false))
-        assertEquals(110, prefs.getInt("wallet_ai_credits", 0))
+        assertEquals(100, prefs.getInt("wallet_ai_credits", 0))
     }
 
     @Test
     fun testLocalMonetizationStorePersistenceOnConsumableRefills() {
-        // First refill 50
-        val wallet50 = GraffitiBillingManager.persistPurchaseLocally(context, PlayStoreSkus.REFILL_50.skuId)
-        assertEquals(SubscriptionTier.FREE, wallet50.tier)
-        assertEquals(50, wallet50.aiCredits)
-        assertEquals(50, wallet50.paidTopUpCredits)
-        assertTrue(wallet50.hasPaidCreditPack)
-        assertTrue(wallet50.hasPaidAccess)
-        assertTrue(wallet50.isAdFree)
+        // First refill 15
+        val wallet15 = GraffitiBillingManager.persistPurchaseLocally(context, PlayStoreSkus.REFILL_15.skuId)
+        assertEquals(SubscriptionTier.FREE, wallet15.tier)
+        assertEquals(15, wallet15.aiCredits)
+        assertEquals(15, wallet15.paidTopUpCredits)
+        assertTrue(wallet15.hasPaidCreditPack)
+        assertTrue(wallet15.hasPaidAccess)
+        assertTrue(wallet15.isAdFree)
 
-        // Then refill 180
-        val wallet180 = GraffitiBillingManager.persistPurchaseLocally(context, PlayStoreSkus.REFILL_180.skuId)
-        assertEquals(SubscriptionTier.FREE, wallet180.tier)
-        assertEquals(50 + 180, wallet180.aiCredits)
-        assertEquals(50 + 180, wallet180.paidTopUpCredits)
+        // Then refill 45
+        val wallet45 = GraffitiBillingManager.persistPurchaseLocally(context, PlayStoreSkus.REFILL_45.skuId)
+        assertEquals(SubscriptionTier.FREE, wallet45.tier)
+        assertEquals(15 + 45, wallet45.aiCredits)
+        assertEquals(15 + 45, wallet45.paidTopUpCredits)
 
         val prefs = context.getSharedPreferences("graffiti_creator_prefs", Context.MODE_PRIVATE)
-        assertEquals(230, prefs.getInt("wallet_ai_credits", 0))
+        assertEquals(60, prefs.getInt("wallet_ai_credits", 0))
         assertTrue(prefs.getBoolean(GraffitiBillingManager.PREF_KEY_HAS_PAID_CREDIT_PACK, false))
     }
 

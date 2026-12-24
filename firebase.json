@@ -51,6 +51,9 @@
       }
     ]
   },
+  "remoteconfig": {
+    "template": "remote_config.json"
+  },
   "emulators": {
     "auth": {
       "port": 9099

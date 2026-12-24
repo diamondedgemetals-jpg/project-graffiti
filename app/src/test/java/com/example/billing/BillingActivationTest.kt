@@ -76,8 +76,8 @@ class BillingActivationTest {
                 "annual_street_king_499",
                 "annual_all_city_legend_999",
                 "lifetime_all_city_legend_2199",
-                "credits_refill_50_299",
-                "credits_refill_180_699"
+                "credits_refill_15_299",
+                "credits_refill_45_699"
             ),
             GraffitiBillingManager.SUPPORTED_TEST_SKUS
         )
@@ -114,6 +114,8 @@ class BillingActivationTest {
         assertEquals("lifetime_all_city_legend_2199", lifetimeLegendCandidates.first())
         assertTrue(lifetimeLegendCandidates.contains("lifetime_all_city_legend_1999"))
 
+        assertEquals(listOf("credits_refill_15_299"), GraffitiBillingManager.resolveSkuCandidates("credits_refill_15_299"))
+        assertEquals(listOf("credits_refill_45_699"), GraffitiBillingManager.resolveSkuCandidates("credits_refill_45_699"))
         assertEquals(listOf("credits_refill_50_299"), GraffitiBillingManager.resolveSkuCandidates("credits_refill_50_299"))
         assertEquals(listOf("credits_refill_180_699"), GraffitiBillingManager.resolveSkuCandidates("credits_refill_180_699"))
     }
@@ -249,7 +251,7 @@ class BillingActivationTest {
             context,
             PlayStoreSkus.LIFETIME_ALL_CITY_LEGEND.skuId
         )
-        assertEquals(UserWalletState.DEFAULT_STARTER_CREDITS + 110, afterPurchase.aiCredits)
+        assertEquals(UserWalletState.DEFAULT_STARTER_CREDITS + 100, afterPurchase.aiCredits)
 
         val restored1 = GraffitiBillingManager.persistRestoredTierLocally(
             context,
@@ -260,8 +262,8 @@ class BillingActivationTest {
             SubscriptionTier.ALL_CITY_LEGEND_1999
         )
         assertEquals(SubscriptionTier.ALL_CITY_LEGEND_1999, restored1.tier)
-        assertEquals(110, restored1.aiCredits)
-        assertEquals(110, restored2.aiCredits)
+        assertEquals(100, restored1.aiCredits)
+        assertEquals(100, restored2.aiCredits)
     }
 
     @Test

@@ -16,7 +16,7 @@ enum class SubscriptionTier(
     val isLifetime: Boolean,
     val isAnnual: Boolean = false
 ) {
-    FREE("none", "none", "Street Toy (Free)", isLifetime = false, isAnnual = false),
+    FREE("none", "none", "Sketchbook (Free)", isLifetime = false, isAnnual = false),
     STREET_KING_ANNUAL("annual_street_king_499", "annual_street_king_499", "Street King Annual", isLifetime = false, isAnnual = true),
     ALL_CITY_LEGEND_ANNUAL("annual_all_city_legend_999", "annual_all_city_legend_999", "All-City Legend Annual", isLifetime = false, isAnnual = true),
     ALL_CITY_LEGEND_1999("lifetime_all_city_legend_2199", "lifetime_all_city_legend_2199", "All-City Legend Pass", isLifetime = true, isAnnual = false),
@@ -77,18 +77,18 @@ object PlayStoreSkus {
     val ANNUAL_STREET_KING = SKUConfig(
         skuId = "annual_street_king_499",
         title = "Street King Annual",
-        subtitle = "Full Studio Access + 45 AI Syntheses / Year",
+        subtitle = "Full Studio Access + 25 AI Syntheses / Year",
         priceDisplay = "$4.99",
         priceCents = 499,
-        creditsGranted = 45,
+        creditsGranted = 25,
         isLifetimeUnlock = false,
         isSubscription = true,
         badge = "LOWEST ENTRY • $0.42/MO",
         features = listOf(
-            "100% of Freehand & Wildstyle Studio unlocked all year",
+            "100% of Freehand & Wildstyle Studio unlocked all year + Ad-Free",
             "All Pro Caps (Fat Cap, Flare Cap, Drip Mop, Chisel)",
             "All Stencils & Mascots (Cyber Mech, Bulldog, Alley Rat)",
-            "45 Nano Banana 2.1 AI Credits granted every year",
+            "25 Nano Banana 2.1 AI Credits granted every year",
             "HD Image & Printable Poster PDF (No Watermark)",
             "Unlock Bring-Your-Own-Key (BYOK) Unlimited AI mode"
         )
@@ -97,16 +97,16 @@ object PlayStoreSkus {
     val ANNUAL_ALL_CITY_LEGEND = SKUConfig(
         skuId = "annual_all_city_legend_999",
         title = "All-City Legend Annual",
-        subtitle = "Ultimate Ad-Free Studio + 110 AI Syntheses / Year",
+        subtitle = "Ultimate Ad-Free Studio + 55 AI Syntheses / Year",
         priceDisplay = "$9.99",
         priceCents = 999,
-        creditsGranted = 110,
+        creditsGranted = 55,
         isLifetimeUnlock = false,
         isSubscription = true,
-        badge = "BEST VALUE • $0.83/MO (SAVE 55%)",
+        badge = "MOST POPULAR • $0.83/MO (SAVE 55%)",
         features = listOf(
             "Everything in Street King + 100% Ad-Free Experience",
-            "110 Nano Banana 2.1 AI Credits granted every renewal year",
+            "55 Nano Banana 2.1 AI Credits granted every renewal year",
             "All Concept Walls & Blueprint Mixer (NYC, L.A., Biomech)",
             "8K Wildstyle Prompt Synthesizer & Priority Rendering",
             "Commercial Merchandise & Print-Ready Poster Rights",
@@ -138,27 +138,61 @@ object PlayStoreSkus {
     val LIFETIME_ALL_CITY_LEGEND = SKUConfig(
         skuId = "lifetime_all_city_legend_2199",
         title = "All-City Legend Pass",
-        subtitle = "Ultimate Lifetime Studio + 110 AI Syntheses",
+        subtitle = "Ultimate Lifetime Studio + 100 AI Syntheses",
         priceDisplay = "$21.99",
         priceCents = 2199,
-        creditsGranted = 110,
+        creditsGranted = 100,
         isLifetimeUnlock = true,
         isSubscription = false,
         badge = "ULTIMATE LIFETIME • PAY ONCE",
         features = listOf(
             "100% of Freehand & Wildstyle Studio unlocked forever + Ad-Free",
             "All Pro Caps, Stencils & Mascots (Cyber Mech, Bulldog, Alley Rat)",
-            "110 Nano Banana 2.1 AI Street Art Credits included",
+            "100 Nano Banana 2.1 AI Street Art Credits included",
             "All Concept Walls & Blueprint Mixer (NYC, L.A., Biomech)",
             "Commercial Merchandise & Print-Ready Poster PDF Rights",
             "Unlock Bring-Your-Own-Key (BYOK) Unlimited AI mode"
         )
     )
 
-    // ---- Consumable AI Spray Can Refills (High-Margin Repeat Top-Ups) ----
+    // ---- Consumable AI Spray Can Refills (Profitable Margin Repeat Top-Ups) ----
+    val REFILL_15 = SKUConfig(
+        skuId = "credits_refill_15_299",
+        title = "Starter AI Spray Pack",
+        subtitle = "+15 Nano Banana 2.1 Generations",
+        priceDisplay = "$2.99",
+        priceCents = 299,
+        creditsGranted = 15,
+        isLifetimeUnlock = false,
+        isSubscription = false,
+        billingPeriodLabel = "Instant top-up",
+        features = listOf(
+            "+15 Instant Nano Banana 2.1 Credits",
+            "Credits never expire"
+        )
+    )
+
+    val REFILL_45 = SKUConfig(
+        skuId = "credits_refill_45_699",
+        title = "Pro Crate AI Spray Cans",
+        subtitle = "+45 Nano Banana 2.1 Generations",
+        priceDisplay = "$6.99",
+        priceCents = 699,
+        creditsGranted = 45,
+        isLifetimeUnlock = false,
+        isSubscription = false,
+        billingPeriodLabel = "Instant top-up",
+        badge = "BEST REFILL VALUE",
+        features = listOf(
+            "+45 Instant Nano Banana 2.1 Credits",
+            "Best value per AI synthesis"
+        )
+    )
+
+    // ---- Legacy Consumable Refills (Retired from active paywall; honored for historical verification) ----
     val REFILL_50 = SKUConfig(
         skuId = "credits_refill_50_299",
-        title = "6-Pack AI Spray Cans",
+        title = "6-Pack AI Spray Cans (Legacy)",
         subtitle = "+50 Nano Banana 2.1 Generations",
         priceDisplay = "$2.99",
         priceCents = 299,
@@ -174,7 +208,7 @@ object PlayStoreSkus {
 
     val REFILL_180 = SKUConfig(
         skuId = "credits_refill_180_699",
-        title = "Pro Crate AI Spray Cans",
+        title = "Pro Crate AI Spray Cans (Legacy)",
         subtitle = "+180 Nano Banana 2.1 Generations",
         priceDisplay = "$6.99",
         priceCents = 699,
@@ -182,10 +216,9 @@ object PlayStoreSkus {
         isLifetimeUnlock = false,
         isSubscription = false,
         billingPeriodLabel = "Instant top-up",
-        badge = "BEST REFILL VALUE",
         features = listOf(
             "+180 Instant Nano Banana 2.1 Credits",
-            "Save 35% per AI synthesis"
+            "Credits never expire"
         )
     )
 
@@ -193,8 +226,8 @@ object PlayStoreSkus {
         ANNUAL_STREET_KING.skuId to ANNUAL_STREET_KING,
         ANNUAL_ALL_CITY_LEGEND.skuId to ANNUAL_ALL_CITY_LEGEND,
         LIFETIME_ALL_CITY_LEGEND.skuId to LIFETIME_ALL_CITY_LEGEND,
-        REFILL_50.skuId to REFILL_50,
-        REFILL_180.skuId to REFILL_180
+        REFILL_15.skuId to REFILL_15,
+        REFILL_45.skuId to REFILL_45
     )
 
     val ALL_SKUS: Map<String, SKUConfig> = ACTIVE_CATALOG_SKUS + mapOf(
@@ -202,7 +235,9 @@ object PlayStoreSkus {
         "lifetime_all_city_legend_1999" to LIFETIME_ALL_CITY_LEGEND.copy(skuId = "lifetime_all_city_legend_1999"),
         LIFETIME_STREET_KING.skuId to LIFETIME_STREET_KING,
         "graffiti_packout_pro" to LIFETIME_STREET_KING.copy(skuId = "graffiti_packout_pro"),
-        "graffiti_pro_plus" to LIFETIME_ALL_CITY_LEGEND.copy(skuId = "graffiti_pro_plus")
+        "graffiti_pro_plus" to LIFETIME_ALL_CITY_LEGEND.copy(skuId = "graffiti_pro_plus"),
+        REFILL_50.skuId to REFILL_50,
+        REFILL_180.skuId to REFILL_180
     )
 
     fun isKnownSku(skuId: String): Boolean {
@@ -305,28 +340,32 @@ fun canSynthesizeNanoBanana(state: UserWalletState): CanSynthesizeResult {
 }
 
 /**
- * Atomically deducts 1 AI Paint Credit AFTER a successful image generation.
+ * Atomically deducts [cost] AI Paint Credits AFTER a successful image generation.
  * Never deducts if generation failed or if BYOK mode is active.
  * Consumes rewarded [UserWalletState.freeTokens] before [UserWalletState.paidTopUpCredits].
  */
-fun deductOneAiCredit(state: UserWalletState): UserWalletState {
+fun deductAiCredits(state: UserWalletState, cost: Int = 1): UserWalletState {
+    val safeCost = cost.coerceAtLeast(1)
     val check = canSynthesizeNanoBanana(state)
     if (check.usingCustomKey) {
         return state.copy(totalGenerationsUsed = state.totalGenerationsUsed + 1)
     }
-    val nextFreeTokens = if (state.freeTokens > 0) state.freeTokens - 1 else state.freeTokens
-    val nextPaidTopUp = if (state.freeTokens <= 0 && state.paidTopUpCredits > 0) {
-        state.paidTopUpCredits - 1
-    } else {
-        state.paidTopUpCredits
-    }
+    var remaining = safeCost
+    val freeUsed = minOf(state.freeTokens, remaining)
+    remaining -= freeUsed
+    val topUpUsed = minOf(state.paidTopUpCredits, remaining)
     return state.copy(
-        freeTokens = nextFreeTokens,
-        paidTopUpCredits = nextPaidTopUp,
-        aiCredits = (state.aiCredits - 1).coerceAtLeast(0),
+        freeTokens = (state.freeTokens - freeUsed).coerceAtLeast(0),
+        paidTopUpCredits = (state.paidTopUpCredits - topUpUsed).coerceAtLeast(0),
+        aiCredits = (state.aiCredits - safeCost).coerceAtLeast(0),
         totalGenerationsUsed = state.totalGenerationsUsed + 1
     )
 }
+
+/**
+ * Atomically deducts 1 AI Paint Credit AFTER a successful image generation.
+ */
+fun deductOneAiCredit(state: UserWalletState): UserWalletState = deductAiCredits(state, 1)
 
 /**
  * Applies a verified purchase of a Play Store SKU (Annual, Lifetime, or Refill) to the wallet.
@@ -363,7 +402,10 @@ fun applySkuPurchase(state: UserWalletState, skuId: String): UserWalletState {
         else -> state.tier
     }
 
-    val isRefill = cleanSkuId == PlayStoreSkus.REFILL_50.skuId || cleanSkuId == PlayStoreSkus.REFILL_180.skuId
+    val isRefill = cleanSkuId == PlayStoreSkus.REFILL_15.skuId ||
+        cleanSkuId == PlayStoreSkus.REFILL_45.skuId ||
+        cleanSkuId == PlayStoreSkus.REFILL_50.skuId ||
+        cleanSkuId == PlayStoreSkus.REFILL_180.skuId
 
     return state.copy(
         tier = nextTier,

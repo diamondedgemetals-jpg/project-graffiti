@@ -83,7 +83,7 @@ class Milestone1MonetizationTest {
         assertTrue(wallet.isProUnlocked)
         assertTrue(wallet.hasPaidAccess)
         assertTrue(wallet.isLegendTier)
-        assertEquals(110, wallet.aiCredits) // 0 starter + 110
+        assertEquals(100, wallet.aiCredits) // 0 starter + 100
     }
 
     @Test
@@ -91,16 +91,16 @@ class Milestone1MonetizationTest {
         var wallet = UserWalletState(tier = SubscriptionTier.FREE, aiCredits = 0)
         assertFalse(wallet.hasPaidAccess)
 
-        // 50 credits refill ($2.99)
-        wallet = applySkuPurchase(wallet, PlayStoreSkus.REFILL_50.skuId)
-        assertEquals(50, wallet.aiCredits)
+        // 15 credits refill ($2.99)
+        wallet = applySkuPurchase(wallet, PlayStoreSkus.REFILL_15.skuId)
+        assertEquals(15, wallet.aiCredits)
         assertEquals(SubscriptionTier.FREE, wallet.tier) // Refills don't alter tier
         assertTrue(wallet.hasPaidCreditPack)
         assertTrue(wallet.hasPaidAccess)
 
-        // 180 credits refill ($6.99)
-        wallet = applySkuPurchase(wallet, PlayStoreSkus.REFILL_180.skuId)
-        assertEquals(230, wallet.aiCredits) // 50 + 180
+        // 45 credits refill ($6.99)
+        wallet = applySkuPurchase(wallet, PlayStoreSkus.REFILL_45.skuId)
+        assertEquals(60, wallet.aiCredits) // 15 + 45
         assertTrue(wallet.hasPaidAccess)
     }
 
@@ -193,21 +193,21 @@ class Milestone1MonetizationTest {
 
     @Test
     fun testAnnualSubscriptionsCreditsAndExpirationGating() {
-        // 1. Street King Annual ($4.99/yr -> +45 AI credits, unlocks local studio + BYOK)
+        // 1. Street King Annual ($4.99/yr -> +25 AI credits, unlocks local studio + BYOK)
         var wallet = UserWalletState(tier = SubscriptionTier.FREE, aiCredits = 0)
         wallet = applySkuPurchase(wallet, PlayStoreSkus.ANNUAL_STREET_KING.skuId)
         assertEquals(SubscriptionTier.STREET_KING_ANNUAL, wallet.tier)
         assertTrue(wallet.isProUnlocked)
         assertTrue(wallet.hasPaidAccess)
         assertFalse(wallet.isLegendTier)
-        assertEquals(45, wallet.aiCredits) // 0 starter + 45
+        assertEquals(25, wallet.aiCredits) // 0 starter + 25
 
-        // 2. Upgrade to All-City Legend Annual ($9.99/yr -> +110 AI credits, Ad-Free)
+        // 2. Upgrade to All-City Legend Annual ($9.99/yr -> +55 AI credits, Ad-Free)
         wallet = applySkuPurchase(wallet, PlayStoreSkus.ANNUAL_ALL_CITY_LEGEND.skuId)
         assertEquals(SubscriptionTier.ALL_CITY_LEGEND_ANNUAL, wallet.tier)
         assertTrue(wallet.isProUnlocked)
         assertTrue(wallet.isLegendTier)
-        assertEquals(155, wallet.aiCredits) // 45 + 110
+        assertEquals(80, wallet.aiCredits) // 25 + 55
 
         // 3. Active annual subscription parses properly from activeSubscriptions
         assertEquals(

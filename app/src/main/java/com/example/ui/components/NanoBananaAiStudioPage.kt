@@ -1,6 +1,11 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Rect as AndroidRect
+import android.graphics.RectF as AndroidRectF
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -83,6 +88,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -92,6 +98,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.AiReportSurface
+import com.example.ai.NanoBananaAspectRatio
 import com.example.ai.NanoBananaService
 import com.example.engine.GraffitiBrushEngine
 import com.example.model.BrushType
@@ -124,6 +131,80 @@ private data class NanoBananaLocalSnapshot(
 
 private const val NANO_BANANA_LOCAL_HISTORY_CAP = 10
 
+internal fun rasterizeSketchToBitmap(
+    underlay: Bitmap?,
+    strokes: List<FreehandStroke>,
+    canvasWidthPx: Int,
+    canvasHeightPx: Int,
+    aspectRatio: NanoBananaAspectRatio = NanoBananaAspectRatio.LANDSCAPE_4_3
+): Bitmap {
+    val safeCanvasW = canvasWidthPx.coerceAtLeast(1).toFloat()
+    val safeCanvasH = canvasHeightPx.coerceAtLeast(1).toFloat()
+    val (defaultW, defaultH) = when (aspectRatio) {
+        NanoBananaAspectRatio.LANDSCAPE_4_3 -> 1024 to 768
+        NanoBananaAspectRatio.SQUARE_1_1 -> 1024 to 1024
+        NanoBananaAspectRatio.WIDE_16_9 -> 1280 to 720
+        NanoBananaAspectRatio.PORTRAIT_9_16 -> 720 to 1280
+    }
+    val outW = underlay?.width?.coerceIn(320, 1440) ?: defaultW
+    val outH = underlay?.height?.coerceIn(320, 1440) ?: defaultH
+    val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(out)
+    if (underlay != null && !underlay.isRecycled) {
+        val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(
+            underlay,
+            AndroidRect(0, 0, underlay.width, underlay.height),
+            AndroidRect(0, 0, outW, outH),
+            paint
+        )
+    } else {
+        canvas.drawColor(AndroidColor.rgb(20, 23, 36))
+    }
+    if (strokes.isNotEmpty()) {
+        // Match ContentScale.Fit coordinate transform so on-screen strokes map 1:1 without skew/offset
+        val fitScale = minOf(safeCanvasW / outW.toFloat(), safeCanvasH / outH.toFloat()).coerceAtLeast(0.0001f)
+        val renderedW = outW * fitScale
+        val renderedH = outH * fitScale
+        val offsetX = (safeCanvasW - renderedW) / 2f
+        val offsetY = (safeCanvasH - renderedH) / 2f
+        canvas.save()
+        canvas.scale(1f / fitScale, 1f / fitScale)
+        canvas.translate(-offsetX, -offsetY)
+        for (stroke in strokes) {
+            GraffitiBrushEngine.drawStroke(canvas, stroke)
+        }
+        canvas.restore()
+    }
+    return out
+}
+
+private fun compositeOutputWithStrokes(
+    baseBitmap: Bitmap,
+    strokes: List<FreehandStroke>,
+    canvasWidthPx: Int,
+    canvasHeightPx: Int
+): Bitmap {
+    if (strokes.isEmpty() || baseBitmap.isRecycled) return baseBitmap
+    val safeCanvasW = canvasWidthPx.coerceAtLeast(1).toFloat()
+    val safeCanvasH = canvasHeightPx.coerceAtLeast(1).toFloat()
+    val out = baseBitmap.copy(Bitmap.Config.ARGB_8888, true)
+    val canvas = AndroidCanvas(out)
+    val scale = minOf(safeCanvasW / out.width.toFloat(), safeCanvasH / out.height.toFloat()).coerceAtLeast(0.0001f)
+    val renderedW = out.width * scale
+    val renderedH = out.height * scale
+    val offsetX = (safeCanvasW - renderedW) / 2f
+    val offsetY = (safeCanvasH - renderedH) / 2f
+    canvas.save()
+    canvas.scale(1f / scale, 1f / scale)
+    canvas.translate(-offsetX, -offsetY)
+    for (stroke in strokes) {
+        GraffitiBrushEngine.drawStroke(canvas, stroke)
+    }
+    canvas.restore()
+    return out
+}
+
 @Composable
 fun NanoBananaAiStudioPage(
     uiState: NanoBananaUiState,
@@ -143,6 +224,7 @@ fun NanoBananaAiStudioPage(
     selectedMascot: MascotCharacter = MascotCharacter.NONE,
     onSaveToBlackbook: (Bitmap, String) -> Unit = { _, _ -> },
     onGenerateStyledRequested: ((String, NanoBananaStyle) -> Unit)? = null,
+    onGenerateWithOptions: ((String, NanoBananaStyle?, String?, NanoBananaAspectRatio, Bitmap?) -> Unit)? = null,
     sketchStrokes: List<FreehandStroke>? = null,
     canUndo: Boolean? = null,
     canRedo: Boolean? = null,
@@ -156,6 +238,10 @@ fun NanoBananaAiStudioPage(
     onSelectStyle: ((NanoBananaStyle) -> Unit)? = null,
     activeModeOverride: NanoBananaMode? = null,
     onModeChange: ((NanoBananaMode) -> Unit)? = null,
+    aspectRatio: NanoBananaAspectRatio = NanoBananaAspectRatio.LANDSCAPE_4_3,
+    onAspectRatioChange: ((NanoBananaAspectRatio) -> Unit)? = null,
+    tagText: String? = null,
+    onTagTextChange: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
@@ -164,6 +250,10 @@ fun NanoBananaAiStudioPage(
     var localStyle by remember { mutableStateOf<NanoBananaStyle>(NanoBananaPresets.STYLES[0]) }
     var localPrompt by remember { mutableStateOf(localStyle.prompt) }
     var localMode by remember { mutableStateOf(NanoBananaMode.CREATE_IMAGE) }
+    var localAspectRatio by remember { mutableStateOf(aspectRatio) }
+    var localTagText by remember { mutableStateOf("") }
+    var canvasWidthPx by remember { mutableIntStateOf(1024) }
+    var canvasHeightPx by remember { mutableIntStateOf(768) }
     val localSketchStrokes = remember { mutableStateListOf<FreehandStroke>() }
     var localClearedOverride by remember { mutableStateOf(false) }
 
@@ -182,6 +272,8 @@ fun NanoBananaAiStudioPage(
     } ?: localStyle
     val userPrompt = promptText ?: localPrompt
     val activeMode = activeModeOverride ?: localMode
+    val activeAspectRatio = if (onAspectRatioChange != null) aspectRatio else localAspectRatio
+    val activeTagText = tagText ?: localTagText
     val activeSketchStrokes = sketchStrokes ?: localSketchStrokes
     val effectiveUiState = if (localClearedOverride && onDeleteWork == null) NanoBananaUiState.Idle else uiState
 
@@ -396,33 +488,61 @@ fun NanoBananaAiStudioPage(
                 onRequirePro()
             } else {
                 localClearedOverride = false
+                val matchesPresetPrompt = userPrompt.isBlank() || userPrompt.trim() == selectedStyle.prompt.trim()
+                val effectiveStyle: NanoBananaStyle? = if (matchesPresetPrompt) selectedStyle else null
+                val promptToUse = userPrompt.ifBlank { selectedStyle.prompt }
+                val effectiveTagWord = activeTagText.trim().ifBlank {
+                    effectiveStyle?.defaultText
+                }
+                val sketchGuideBitmap = if (activeSketchStrokes.isNotEmpty()) {
+                    rasterizeSketchToBitmap(
+                        underlay = if (activeMode == NanoBananaMode.EDIT_IMAGE) currentCanvasBitmap else null,
+                        strokes = activeSketchStrokes,
+                        canvasWidthPx = canvasWidthPx,
+                        canvasHeightPx = canvasHeightPx,
+                        aspectRatio = activeAspectRatio
+                    )
+                } else {
+                    null
+                }
                 when (activeMode) {
                     NanoBananaMode.CREATE_IMAGE -> {
-                        val promptToUse = userPrompt.ifBlank { selectedStyle.prompt }
-                        if (onGenerateStyledRequested != null) {
-                            onGenerateStyledRequested(promptToUse, selectedStyle)
+                        if (onGenerateWithOptions != null) {
+                            onGenerateWithOptions(
+                                promptToUse,
+                                effectiveStyle,
+                                effectiveTagWord,
+                                activeAspectRatio,
+                                sketchGuideBitmap
+                            )
+                        } else if (effectiveStyle != null && onGenerateStyledRequested != null) {
+                            onGenerateStyledRequested(promptToUse, effectiveStyle)
                         } else {
                             onGenerateRequested(promptToUse)
                         }
                     }
                     NanoBananaMode.EDIT_IMAGE -> {
-                        if (currentCanvasBitmap != null) {
+                        val editSourceBitmap = sketchGuideBitmap ?: currentCanvasBitmap
+                        if (editSourceBitmap != null) {
                             onEditRequested(
-                                currentCanvasBitmap,
-                                userPrompt.ifBlank { "Add high-contrast wildstyle street graffiti elements" }
+                                editSourceBitmap,
+                                userPrompt.ifBlank { "Enhance with high-contrast wildstyle street graffiti details and aerosol highlights" }
+                            )
+                        } else if (onGenerateWithOptions != null) {
+                            onGenerateWithOptions(
+                                promptToUse,
+                                effectiveStyle,
+                                effectiveTagWord,
+                                activeAspectRatio,
+                                null
                             )
                         } else {
-                            val promptToUse = userPrompt.ifBlank { selectedStyle.prompt }
-                            if (onGenerateStyledRequested != null) {
-                                onGenerateStyledRequested(promptToUse, selectedStyle)
-                            } else {
-                                onGenerateRequested(promptToUse)
-                            }
+                            onGenerateRequested(promptToUse)
                         }
                     }
                     NanoBananaMode.CHARACTER_STICKER -> {
                         onGenerateCharacterRequested(
-                            userPrompt.ifBlank { "Cartoon rifle bullet with legs wearing a red bandana" },
+                            userPrompt.ifBlank { "Cartoon graffiti spray paint can mascot with sneakers wearing a red bandana" },
                             onSprayCan
                         )
                     }
@@ -519,7 +639,7 @@ fun NanoBananaAiStudioPage(
                             onReportAi(
                                 reportSurface,
                                 userPrompt.ifBlank { selectedStyle.prompt },
-                                NanoBananaService.MODEL_NAME
+                                NanoBananaService.lastSuccessfulModel ?: NanoBananaService.MODEL_NAME
                             )
                         },
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF6B8A)),
@@ -609,6 +729,9 @@ fun NanoBananaAiStudioPage(
                         flushPendingPromptSnapshot()
                         pushLocalSnapshot(captureLocalSnapshot())
                         applyModeValue(NanoBananaMode.EDIT_IMAGE)
+                        if (userPrompt == selectedStyle.prompt) {
+                            applyPromptValue("")
+                        }
                     },
                     text = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -764,6 +887,12 @@ fun NanoBananaAiStudioPage(
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
+                        .onSizeChanged { size ->
+                            if (size.width > 0 && size.height > 0) {
+                                canvasWidthPx = size.width
+                                canvasHeightPx = size.height
+                            }
+                        }
                         .pointerInput(sketchBrush, sketchBrushSize, sketchColorIdx) {
                             var dripDist = 0f
                             detectDragGestures(
@@ -874,6 +1003,28 @@ fun NanoBananaAiStudioPage(
                             )
                         }
                     }
+                } else if (activeSketchStrokes.isNotEmpty() && effectiveUiState !is NanoBananaUiState.Loading) {
+                    Surface(
+                        color = Color(0xCC141724),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, Color(0xFF00DCFF)),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .testTag("nano_banana_sketch_guide_badge")
+                    ) {
+                        Text(
+                            text = if (activeMode == NanoBananaMode.EDIT_IMAGE) {
+                                "✏️ Sketch edits active"
+                            } else {
+                                "✏️ Sketch guides AI"
+                            },
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFF00DCFF),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
 
                 // Loading Overlay
@@ -960,10 +1111,18 @@ fun NanoBananaAiStudioPage(
 
             // ---- Success Action Row ----
             if (effectiveUiState is NanoBananaUiState.Success) {
+                val exportBitmap: () -> Bitmap = {
+                    compositeOutputWithStrokes(
+                        baseBitmap = effectiveUiState.bitmap,
+                        strokes = activeSketchStrokes,
+                        canvasWidthPx = canvasWidthPx,
+                        canvasHeightPx = canvasHeightPx
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 if (effectiveUiState.isCharacterSticker || activeMode == NanoBananaMode.CHARACTER_STICKER) {
                     Button(
-                        onClick = { onApplyCharacterSticker(effectiveUiState.bitmap, effectiveUiState.prompt) },
+                        onClick = { onApplyCharacterSticker(exportBitmap(), effectiveUiState.prompt) },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFFFF50B4),
                             contentColor = Color.White
@@ -988,7 +1147,7 @@ fun NanoBananaAiStudioPage(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Button(
-                        onClick = { onApplyWallBackground(effectiveUiState.bitmap) },
+                        onClick = { onApplyWallBackground(exportBitmap()) },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF00DCFF),
                             contentColor = Color.Black
@@ -1012,7 +1171,7 @@ fun NanoBananaAiStudioPage(
                     }
 
                     OutlinedButton(
-                        onClick = { onSaveToGallery(effectiveUiState.bitmap) },
+                        onClick = { onSaveToGallery(exportBitmap()) },
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF8CFF50)),
                         shape = RoundedCornerShape(6.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -1040,7 +1199,7 @@ fun NanoBananaAiStudioPage(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     OutlinedButton(
-                        onClick = { onShareArtwork(effectiveUiState.bitmap, effectiveUiState.prompt) },
+                        onClick = { onShareArtwork(exportBitmap(), effectiveUiState.prompt) },
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                         shape = RoundedCornerShape(6.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -1061,7 +1220,7 @@ fun NanoBananaAiStudioPage(
                     }
 
                     OutlinedButton(
-                        onClick = { onSaveToBlackbook(effectiveUiState.bitmap, effectiveUiState.prompt) },
+                        onClick = { onSaveToBlackbook(exportBitmap(), effectiveUiState.prompt) },
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFFDC00)),
                         shape = RoundedCornerShape(6.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -1091,7 +1250,11 @@ fun NanoBananaAiStudioPage(
                         } else {
                             AiReportSurface.AI_MURAL
                         }
-                        onReportAi(reportSurface, effectiveUiState.prompt, NanoBananaService.MODEL_NAME)
+                        onReportAi(
+                            reportSurface,
+                            effectiveUiState.prompt,
+                            NanoBananaService.lastSuccessfulModel ?: NanoBananaService.MODEL_NAME
+                        )
                     },
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF6B8A)),
                     shape = RoundedCornerShape(6.dp),
@@ -1301,7 +1464,7 @@ fun NanoBananaAiStudioPage(
                                     NanoBananaMode.EDIT_IMAGE ->
                                         "e.g. Add glowing electric cyan drips, spray a graffiti tag across the brick wall"
                                     NanoBananaMode.CHARACTER_STICKER ->
-                                        "e.g. I want a rifle bullet with legs, cartoon-like, with a bandana on"
+                                        "e.g. Cartoon graffiti spray can mascot with sneakers wearing a red bandana"
                                 },
                                 fontSize = 11.sp,
                                 color = Color(0xFF6B7286)
@@ -1330,6 +1493,83 @@ fun NanoBananaAiStudioPage(
                             .heightIn(min = 56.dp)
                             .testTag("nano_banana_prompt_input")
                     )
+
+                    if (activeMode == NanoBananaMode.CREATE_IMAGE) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = activeTagText,
+                            onValueChange = { next ->
+                                val trimmed = next.take(18)
+                                if (onTagTextChange != null) {
+                                    onTagTextChange(trimmed)
+                                } else {
+                                    localTagText = trimmed
+                                }
+                            },
+                            singleLine = true,
+                            placeholder = {
+                                Text(
+                                    text = "Optional word/tag to paint on wall (e.g. KINGZ, BURNER)",
+                                    fontSize = 10.5.sp,
+                                    color = Color(0xFF6B7286)
+                                )
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color(0xFFFFDC00),
+                                unfocusedTextColor = Color(0xFFFFDC00),
+                                focusedBorderColor = Color(0xFF00DCFF),
+                                unfocusedBorderColor = Color(0xFF2E354B),
+                                focusedContainerColor = Color(0xFF10131E),
+                                unfocusedContainerColor = Color(0xFF10131E)
+                            ),
+                            textStyle = androidx.compose.ui.text.TextStyle(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("nano_banana_tag_input")
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(NanoBananaAspectRatio.values().toList()) { ratio ->
+                                val selected = activeAspectRatio == ratio
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        if (onAspectRatioChange != null) {
+                                            onAspectRatioChange(ratio)
+                                        } else {
+                                            localAspectRatio = ratio
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            text = ratio.label,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Color(0xFF00DCFF).copy(alpha = 0.22f),
+                                        selectedLabelColor = Color(0xFF00DCFF),
+                                        containerColor = Color(0xFF10131E),
+                                        labelColor = Color(0xFF9EA6BD)
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selected,
+                                        borderColor = Color(0xFF2E354B),
+                                        selectedBorderColor = Color(0xFF00DCFF)
+                                    ),
+                                    modifier = Modifier
+                                        .height(26.dp)
+                                        .testTag("aspect_ratio_${ratio.name}")
+                                )
+                            }
+                        }
+                    }
 
                     if (activeMode == NanoBananaMode.CHARACTER_STICKER) {
                         Spacer(modifier = Modifier.height(6.dp))
@@ -1423,9 +1663,15 @@ fun NanoBananaAiStudioPage(
                                     .clickable {
                                         flushPendingPromptSnapshot()
                                         pushLocalSnapshot(captureLocalSnapshot())
-                                        applyPromptValue(
-                                            if (userPrompt.isBlank()) promptSuffix.trim() else "$userPrompt $promptSuffix"
-                                        )
+                                        val isUntouchedPreset = NanoBananaPresets.STYLES.any {
+                                            it.prompt.trim() == userPrompt.trim()
+                                        }
+                                        val nextPrompt = if (userPrompt.isBlank() || isUntouchedPreset) {
+                                            promptSuffix.trim().trimEnd(',')
+                                        } else {
+                                            "$userPrompt $promptSuffix"
+                                        }
+                                        applyPromptValue(nextPrompt)
                                     }
                             ) {
                                 Text(

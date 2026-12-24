@@ -26,19 +26,24 @@ import com.example.model.WallType
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.AspectRatio
 import com.google.firebase.ai.type.FinishReason
 import com.google.firebase.ai.type.FirebaseAIException
 import com.google.firebase.ai.type.GenerateContentResponse
 import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.ImagePart
+import com.google.firebase.ai.type.ImageSize
 import com.google.firebase.ai.type.InlineDataPart
 import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.ResponseStoppedException
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.imageConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -52,6 +57,19 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 const val AI_UNAVAILABLE_MESSAGE = "AI is unavailable right now — your credit was not used."
+const val AI_SAFETY_BLOCKED_MESSAGE =
+    "That prompt was blocked by AI safety filters — try rewording without weapons or restricted terms. Your credit was not used."
+
+enum class NanoBananaAspectRatio(
+    val label: String,
+    val restValue: String,
+    val firebaseRatio: AspectRatio
+) {
+    LANDSCAPE_4_3("4:3 Wall", "4:3", AspectRatio.LANDSCAPE_4x3),
+    SQUARE_1_1("1:1 Square", "1:1", AspectRatio.SQUARE_1x1),
+    WIDE_16_9("16:9 Wholecar", "16:9", AspectRatio.LANDSCAPE_16x9),
+    PORTRAIT_9_16("9:16 Poster", "9:16", AspectRatio.PORTRAIT_9x16)
+}
 
 class AiServiceException(
     val errorCode: String,
@@ -65,23 +83,48 @@ object NanoBananaService {
     // Valid Google AI multimodal image generation model identifiers
     const val MODEL_NAME = "gemini-3.1-flash-image"
     const val MODEL_PREVIEW = "gemini-3.1-flash-image-preview"
+    const val MODEL_LITE = "gemini-3.1-flash-lite-image"
     const val MODEL_FALLBACK = "gemini-2.5-flash-image"
     const val MODEL_CANDIDATE = "gemini-2.0-flash-preview-image-generation"
 
-    val VALID_MODELS = listOf(MODEL_NAME, MODEL_PREVIEW, MODEL_FALLBACK, MODEL_CANDIDATE)
+    val VALID_MODELS = listOf(MODEL_NAME, MODEL_PREVIEW, MODEL_LITE, MODEL_FALLBACK, MODEL_CANDIDATE)
+    private val FALLBACK_MODEL_CHAIN = listOf(MODEL_NAME, MODEL_PREVIEW, MODEL_LITE, MODEL_FALLBACK)
 
     private const val REST_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+    private const val MAX_INPUT_BITMAP_DIM = 1536
+    private const val PER_MODEL_ATTEMPT_TIMEOUT_MS = 30_000L
+
+    private const val MURAL_SYSTEM_INSTRUCTION =
+        "You are an expert street-art and graffiti muralist. Always output a single vivid, high-detail image. " +
+            "Use authentic aerosol physics (wall grain visible through overspray, crisp 3D extrusion vanishing points, " +
+            "clean highlights and organic paint drips). Only render readable graffiti letters when the prompt specifies " +
+            "an explicit word or short tag to spell; never spray-paint descriptive instructions or camera directions as literal text on the wall."
+
+    private const val EDIT_SYSTEM_INSTRUCTION =
+        "You are an expert graffiti photo and mural editor. Preserve all unmentioned regions, lighting, wall texture, " +
+            "and perspective of the input image faithfully, applying only the requested graffiti edits cleanly and naturally. " +
+            "Always return a single edited image."
+
+    private const val STICKER_SYSTEM_INSTRUCTION =
+        "You are an expert 2D cartoon graffiti character illustrator creating die-cut vinyl stickers. " +
+            "Always output a single bold cel-shaded character with a continuous closed thick black ink outer outline, " +
+            "generous empty margin on all four sides, isolated on a completely flat uniform pure #00FF00 chroma-green background " +
+            "with zero wall texture, zero scenery, zero floor shadow, zero drop shadow, and zero text."
 
     // Flag indicating whether the last generation returned a real AI bitmap
     @Volatile
     var lastGenerationWasRealAi: Boolean = false
+
+    // Tracks which model succeeded on the most recent real AI generation
+    @Volatile
+    var lastSuccessfulModel: String? = null
 
     // Compatibility constant for getEffectiveApiKey() unit tests only (never used by paid AI calls)
     private const val GOOGLE_SERVICES_API_KEY = "AIzaSyDbD3mpUBE9GsAMgY6bjW9qIJfIixiiunY"
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
+        .readTimeout(55, TimeUnit.SECONDS)
         .writeTimeout(45, TimeUnit.SECONDS)
         .build()
 
@@ -93,15 +136,104 @@ object NanoBananaService {
         }
     }
 
-    // Lazily initialized Firebase AI Logic generative model (Nano Banana 2)
-    private val firebaseAiModel: GenerativeModel by lazy {
+    fun isSafetyBlockErrorCode(errorCode: String): Boolean {
+        val upper = errorCode.uppercase()
+        return upper == "SAFETY" ||
+            upper == "IMAGE_SAFETY" ||
+            upper == "PROHIBITED_CONTENT" ||
+            upper == "BLOCKLIST" ||
+            upper == "SPII" ||
+            upper == "IMAGE_PROHIBITED_CONTENT"
+    }
+
+    fun userFacingMessageForErrorCode(errorCode: String): String {
+        return if (isSafetyBlockErrorCode(errorCode)) {
+            AI_SAFETY_BLOCKED_MESSAGE
+        } else {
+            AI_UNAVAILABLE_MESSAGE
+        }
+    }
+
+    internal fun classifyFirebaseErrorCode(error: Throwable): String {
+        val msg = error.message.orEmpty().uppercase()
+        return when {
+            error is TimeoutCancellationException -> "TIMEOUT"
+            msg.contains("APP CHECK") || msg.contains("APPCHECK") -> "APP_CHECK_ERROR"
+            msg.contains("PERMISSION_DENIED") || msg.contains("403") -> "HTTP_403"
+            msg.contains("UNAUTHENTICATED") || msg.contains("API_KEY_INVALID") || msg.contains("401") -> "HTTP_401"
+            msg.contains("RESOURCE_EXHAUSTED") || msg.contains("QUOTA") || msg.contains("429") -> "HTTP_429"
+            msg.contains("NOT_FOUND") || msg.contains("404") -> "HTTP_404"
+            msg.contains("INVALID_ARGUMENT") || msg.contains("400") -> "HTTP_400"
+            msg.contains("UNAVAILABLE") || msg.contains("503") -> "HTTP_503"
+            msg.contains("SAFETY") || msg.contains("PROHIBITED") -> "SAFETY"
+            else -> error::class.simpleName?.takeIf { it.length > 2 } ?: "FIREBASE_AI_ERROR"
+        }
+    }
+
+    internal fun isRetryableModelError(errorCode: String): Boolean {
+        if (isSafetyBlockErrorCode(errorCode)) return false
+        val upper = errorCode.uppercase()
+        return when {
+            upper == "BLANK_INPUT" -> false
+            upper == "INVALID_BYOK_KEY" -> false
+            upper == "FIREBASE_UNAVAILABLE" -> false
+            upper == "RECYCLED_INPUT_BITMAP" -> false
+            upper == "BITMAP_COMPRESS_FAILED" -> false
+            upper == "APP_CHECK_ERROR" -> false
+            upper == "HTTP_401" || upper == "HTTP_403" -> false
+            else -> true
+        }
+    }
+
+    private fun createFirebaseImageModel(
+        modelName: String,
+        aspectRatio: NanoBananaAspectRatio?,
+        imageSize: ImageSize? = null,
+        systemInstructionText: String = MURAL_SYSTEM_INSTRUCTION
+    ): GenerativeModel {
+        val supportsImageSize = modelName == MODEL_NAME || modelName == MODEL_PREVIEW
         val config = generationConfig {
             responseModalities = listOf(ResponseModality.TEXT, ResponseModality.IMAGE)
+            if (aspectRatio != null || (imageSize != null && supportsImageSize)) {
+                imageConfig = imageConfig {
+                    if (aspectRatio != null) {
+                        this.aspectRatio = aspectRatio.firebaseRatio
+                    }
+                    if (imageSize != null && supportsImageSize) {
+                        this.imageSize = imageSize
+                    }
+                }
+            }
         }
-        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-            modelName = MODEL_NAME,
-            generationConfig = config
+        return Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = modelName,
+            generationConfig = config,
+            systemInstruction = content { text(systemInstructionText) }
         )
+    }
+
+    internal fun prepareInputBitmapForApi(inputBitmap: Bitmap, maxDim: Int = MAX_INPUT_BITMAP_DIM): Bitmap {
+        val w = inputBitmap.width
+        val h = inputBitmap.height
+        if (w <= maxDim && h <= maxDim) return inputBitmap
+        val scale = maxDim.toFloat() / maxOf(w, h).toFloat()
+        val targetW = (w * scale).toInt().coerceAtLeast(1)
+        val targetH = (h * scale).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(inputBitmap, targetW, targetH, true)
+    }
+
+    /**
+     * Firebase AI Logic's `content { image(bitmap) }` JPEG-encodes Bitmaps, turning transparent
+     * pixels harsh black. When an input bitmap has an alpha channel, flatten it onto a clean
+     * neutral matte background so edges and transparent stickers remain clean for editing.
+     */
+    internal fun flattenAlphaForFirebaseInput(bitmap: Bitmap, matteColor: Int = AndroidColor.rgb(245, 245, 245)): Bitmap {
+        if (bitmap.config == Bitmap.Config.RGB_565) return bitmap
+        val out = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+        out.eraseColor(matteColor)
+        val canvas = Canvas(out)
+        canvas.drawBitmap(bitmap, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        return out
     }
 
     /**
@@ -120,36 +252,60 @@ object NanoBananaService {
         return GOOGLE_SERVICES_API_KEY
     }
 
+    private fun isShortTagPhrase(text: String): Boolean {
+        if (text.length > 24) return false
+        if (text.contains(',') || text.contains('.') || text.contains(':') || text.contains(';')) return false
+        val words = text.split(Regex("\\s+")).filter { it.isNotBlank() }
+        return words.size in 1..3
+    }
+
     /**
-     * Builds a street graffiti wall prompt from user text, optional style metadata, and optional mascot character.
-     * Deduplicates when [userText] matches [stylePrompt] or is blank.
+     * Builds a street graffiti wall prompt from user text, optional style metadata,
+     * optional explicit [tagText] to spell on the wall, and optional mascot character.
+     * Deduplicates when [userText] matches [stylePrompt] or is blank, and avoids wrapping
+     * long descriptive scene prompts in literal quotes (which causes image models to paint
+     * the description sentence onto the wall as gibberish text).
      */
     fun buildStreetArtPrompt(
         userText: String,
         styleName: String? = null,
         stylePrompt: String? = null,
-        characterName: String? = null
+        characterName: String? = null,
+        tagText: String? = null
     ): String {
         val trimmedText = userText.trim()
         val trimmedStyleName = styleName?.trim()?.takeIf { it.isNotBlank() }
         val trimmedStylePrompt = stylePrompt?.trim()?.takeIf { it.isNotBlank() }
+        val cleanTag = tagText?.trim()?.trim('"', '\'')?.takeIf { it.isNotBlank() }
         val validCharacter = characterName?.trim()?.takeIf {
             it.isNotBlank() &&
                 !it.equals("NONE", ignoreCase = true) &&
                 !it.equals("No Mascot", ignoreCase = true)
         }
 
-        if (trimmedText.isBlank() && trimmedStylePrompt == null) {
+        if (trimmedText.isBlank() && trimmedStylePrompt == null && cleanTag == null) {
             return ""
         }
 
         if (trimmedStylePrompt != null && (trimmedText.isBlank() || trimmedText == trimmedStylePrompt)) {
+            val tagClause = cleanTag?.let { " The central graffiti lettering clearly spells \"$it\"." } ?: ""
             val charClause = validCharacter?.let { ", featuring graffiti mascot character: $it" } ?: ""
-            return "$trimmedStylePrompt$charClause. High-detail street graffiti piece painted on a wall."
+            return "$trimmedStylePrompt$charClause.$tagClause High-detail street graffiti piece painted on a wall."
         }
 
         val parts = mutableListOf<String>()
-        parts.add("Street graffiti piece on a wall, high detail: \"$trimmedText\"")
+        if (trimmedText.isNotBlank()) {
+            if (isShortTagPhrase(trimmedText) && cleanTag == null) {
+                parts.add("Street graffiti piece on a wall, high detail: \"$trimmedText\"")
+            } else {
+                parts.add("Street graffiti piece on a wall, high detail. Scene: $trimmedText")
+            }
+        } else {
+            parts.add("Street graffiti piece on a wall, high detail")
+        }
+        if (cleanTag != null) {
+            parts.add("The central graffiti lettering clearly spells \"$cleanTag\"")
+        }
         if (trimmedStyleName != null) {
             parts.add("Style: $trimmedStyleName")
         }
@@ -163,13 +319,20 @@ object NanoBananaService {
     }
 
     /**
-     * Generates a wildstyle street art image via Nano Banana 2 (gemini-3.1-flash-image).
+     * Generates a wildstyle street art image via Nano Banana 2 (gemini-3.1-flash-image)
+     * with automatic fallback to preview / gemini-2.5-flash-image on transient/model errors.
      * Routes default requests exclusively through Firebase AI Logic (with App Check),
      * or uses the Gemini REST API when an explicit BYOK [customApiKey] is provided.
      * Never silently falls back to procedural artwork on failure.
      */
-    suspend fun generateImage(promptText: String, customApiKey: String? = null): Result<Bitmap> = withContext(Dispatchers.IO) {
+    suspend fun generateImage(
+        promptText: String,
+        customApiKey: String? = null,
+        aspectRatio: NanoBananaAspectRatio = NanoBananaAspectRatio.LANDSCAPE_4_3,
+        imageSize: ImageSize? = null
+    ): Result<Bitmap> = withContext(Dispatchers.IO) {
         lastGenerationWasRealAi = false
+        lastSuccessfulModel = null
         val cleanedPrompt = promptText.trim(' ', '"', '\'', '\t', '\n', '\r')
         if (cleanedPrompt.isBlank()) {
             Log.e(TAG, "AI failure [code=BLANK_INPUT]: generateImage promptText is blank")
@@ -190,11 +353,26 @@ object NanoBananaService {
             buildStreetArtPrompt(cleanedPrompt)
         }
 
-        val result = if (!explicitKey.isNullOrBlank()) {
-            executeRestImageRequest(effectivePrompt, null, explicitKey)
-        } else {
-            executeFirebaseImageRequest { firebaseAiModel.generateContent(effectivePrompt) }
-        }
+        val result = executeWithModelFallback(
+            explicitKey = explicitKey,
+            aspectRatio = aspectRatio,
+            imageSize = imageSize,
+            systemInstructionText = MURAL_SYSTEM_INSTRUCTION,
+            restCall = { modelName ->
+                executeRestImageRequest(
+                    promptText = effectivePrompt,
+                    inputBitmap = null,
+                    apiKey = explicitKey!!,
+                    modelName = modelName,
+                    aspectRatio = aspectRatio,
+                    imageSize = imageSize,
+                    systemInstructionText = MURAL_SYSTEM_INSTRUCTION
+                )
+            },
+            firebaseCall = { model ->
+                model.generateContent(effectivePrompt)
+            }
+        )
 
         if (result.isSuccess) {
             lastGenerationWasRealAi = true
@@ -203,11 +381,88 @@ object NanoBananaService {
     }
 
     /**
-     * Edits an existing bitmap image according to [editInstruction] via gemini-3.1-flash-image.
+     * Generates a finished street-art mural guided by the user's rough freehand [sketchBitmap].
+     * Preserves the sketch's composition, letter flow, and color energy while upgrading it into
+     * a photorealistic graffiti wall piece.
+     */
+    suspend fun generateImageFromSketch(
+        sketchBitmap: Bitmap,
+        promptText: String,
+        customApiKey: String? = null,
+        aspectRatio: NanoBananaAspectRatio = NanoBananaAspectRatio.LANDSCAPE_4_3,
+        imageSize: ImageSize? = null
+    ): Result<Bitmap> = withContext(Dispatchers.IO) {
+        lastGenerationWasRealAi = false
+        lastSuccessfulModel = null
+        if (sketchBitmap.isRecycled) {
+            Log.e(TAG, "AI failure [code=RECYCLED_INPUT_BITMAP]: sketchBitmap is recycled")
+            return@withContext Result.failure(AiServiceException("RECYCLED_INPUT_BITMAP", AI_UNAVAILABLE_MESSAGE))
+        }
+        val cleanedPrompt = promptText.trim(' ', '"', '\'', '\t', '\n', '\r')
+        if (cleanedPrompt.isBlank()) {
+            Log.e(TAG, "AI failure [code=BLANK_INPUT]: generateImageFromSketch promptText is blank")
+            return@withContext Result.failure(AiServiceException("BLANK_INPUT", AI_UNAVAILABLE_MESSAGE))
+        }
+        val explicitKey = customApiKey?.trim()
+        if (!explicitKey.isNullOrBlank() && explicitKey.length < 20) {
+            Log.e(TAG, "AI failure [code=INVALID_BYOK_KEY]: customApiKey length < 20")
+            return@withContext Result.failure(AiServiceException("INVALID_BYOK_KEY", AI_UNAVAILABLE_MESSAGE))
+        }
+
+        val preparedSketch = prepareInputBitmapForApi(sketchBitmap)
+        val firebaseSketch = flattenAlphaForFirebaseInput(preparedSketch, AndroidColor.rgb(20, 23, 36))
+        val conciseStyleDetail = cleanedPrompt
+            .removePrefix("Street graffiti piece on a wall, high detail. Scene:")
+            .removePrefix("Street graffiti piece on a wall, high detail:")
+            .trim()
+        val sketchInstruction = "Use the attached hand-drawn sketch as the exact layout, lettering placement, " +
+            "and composition guide. Transform it into a high-detail photorealistic street graffiti wall mural: $conciseStyleDetail"
+
+        val result = executeWithModelFallback(
+            explicitKey = explicitKey,
+            aspectRatio = aspectRatio,
+            imageSize = imageSize,
+            systemInstructionText = MURAL_SYSTEM_INSTRUCTION,
+            restCall = { modelName ->
+                executeRestImageRequest(
+                    promptText = sketchInstruction,
+                    inputBitmap = preparedSketch,
+                    apiKey = explicitKey!!,
+                    modelName = modelName,
+                    aspectRatio = aspectRatio,
+                    imageSize = imageSize,
+                    systemInstructionText = MURAL_SYSTEM_INSTRUCTION
+                )
+            },
+            firebaseCall = { model ->
+                model.generateContent(
+                    content {
+                        image(firebaseSketch)
+                        text(sketchInstruction)
+                    }
+                )
+            }
+        )
+
+        if (result.isSuccess) {
+            lastGenerationWasRealAi = true
+        }
+        return@withContext result
+    }
+
+    /**
+     * Edits an existing bitmap image according to [editInstruction] via gemini-3.1-flash-image
+     * with automatic fallback on transient/model errors.
      * Never silently falls back to procedural artwork on failure.
      */
-    suspend fun editImage(inputBitmap: Bitmap, editInstruction: String, customApiKey: String? = null): Result<Bitmap> = withContext(Dispatchers.IO) {
+    suspend fun editImage(
+        inputBitmap: Bitmap,
+        editInstruction: String,
+        customApiKey: String? = null,
+        aspectRatio: NanoBananaAspectRatio? = null
+    ): Result<Bitmap> = withContext(Dispatchers.IO) {
         lastGenerationWasRealAi = false
+        lastSuccessfulModel = null
         if (inputBitmap.isRecycled) {
             Log.e(TAG, "AI failure [code=RECYCLED_INPUT_BITMAP]: inputBitmap is recycled")
             return@withContext Result.failure(AiServiceException("RECYCLED_INPUT_BITMAP", AI_UNAVAILABLE_MESSAGE))
@@ -225,18 +480,33 @@ object NanoBananaService {
             return@withContext Result.failure(AiServiceException("INVALID_BYOK_KEY", AI_UNAVAILABLE_MESSAGE))
         }
 
-        val result = if (!explicitKey.isNullOrBlank()) {
-            executeRestImageRequest(cleanedInstruction, inputBitmap, explicitKey)
-        } else {
-            executeFirebaseImageRequest {
-                firebaseAiModel.generateContent(
+        val preparedInput = prepareInputBitmapForApi(inputBitmap)
+        val firebaseInput = flattenAlphaForFirebaseInput(preparedInput)
+        val result = executeWithModelFallback(
+            explicitKey = explicitKey,
+            aspectRatio = aspectRatio,
+            imageSize = null,
+            systemInstructionText = EDIT_SYSTEM_INSTRUCTION,
+            restCall = { modelName ->
+                executeRestImageRequest(
+                    promptText = cleanedInstruction,
+                    inputBitmap = preparedInput,
+                    apiKey = explicitKey!!,
+                    modelName = modelName,
+                    aspectRatio = aspectRatio,
+                    imageSize = null,
+                    systemInstructionText = EDIT_SYSTEM_INSTRUCTION
+                )
+            },
+            firebaseCall = { model ->
+                model.generateContent(
                     content {
-                        image(inputBitmap)
+                        image(firebaseInput)
                         text(cleanedInstruction)
                     }
                 )
             }
-        }
+        )
 
         if (result.isSuccess) {
             lastGenerationWasRealAi = true
@@ -256,6 +526,7 @@ object NanoBananaService {
         customApiKey: String? = null
     ): Result<Bitmap> = withContext(Dispatchers.IO) {
         lastGenerationWasRealAi = false
+        lastSuccessfulModel = null
         val cleanedPrompt = characterPrompt.trim(' ', '"', '\'', '\t', '\n', '\r')
         if (cleanedPrompt.isBlank()) {
             Log.e(TAG, "AI failure [code=BLANK_INPUT]: characterPrompt is blank")
@@ -274,14 +545,31 @@ object NanoBananaService {
             ""
         }
         val stickerPrompt = "Die-cut cartoon graffiti mascot character sticker: $cleanedPrompt,$sprayCanClause " +
-            "bold thick black comic ink outlines, vibrant neon street art shading, centered full-body character " +
-            "isolated on a solid flat pure #FFFFFF white background, zero text, zero background scenery."
+            "continuous bold thick closed black comic ink outer contour, vibrant street art cel-shading (avoid neon green on the character), " +
+            "centered full-body character with generous empty margin from all four edges, " +
+            "isolated on a completely flat uniform solid chroma-key green (#00FF00) background, " +
+            "zero drop shadow, zero floor shadow, zero border frame, zero text, zero wall or background scenery."
 
-        val rawResult = if (!explicitKey.isNullOrBlank()) {
-            executeRestImageRequest(stickerPrompt, null, explicitKey)
-        } else {
-            executeFirebaseImageRequest { firebaseAiModel.generateContent(stickerPrompt) }
-        }
+        val rawResult = executeWithModelFallback(
+            explicitKey = explicitKey,
+            aspectRatio = NanoBananaAspectRatio.SQUARE_1_1,
+            imageSize = null,
+            systemInstructionText = STICKER_SYSTEM_INSTRUCTION,
+            restCall = { modelName ->
+                executeRestImageRequest(
+                    promptText = stickerPrompt,
+                    inputBitmap = null,
+                    apiKey = explicitKey!!,
+                    modelName = modelName,
+                    aspectRatio = NanoBananaAspectRatio.SQUARE_1_1,
+                    imageSize = null,
+                    systemInstructionText = STICKER_SYSTEM_INSTRUCTION
+                )
+            },
+            firebaseCall = { model ->
+                model.generateContent(stickerPrompt)
+            }
+        )
 
         val rawBitmap = rawResult.getOrElse {
             return@withContext Result.failure(it)
@@ -300,7 +588,86 @@ object NanoBananaService {
         return@withContext Result.success(finalSticker)
     }
 
+    private suspend fun executeWithModelFallback(
+        explicitKey: String?,
+        aspectRatio: NanoBananaAspectRatio?,
+        imageSize: ImageSize?,
+        systemInstructionText: String = MURAL_SYSTEM_INSTRUCTION,
+        restCall: (String) -> Result<Bitmap>,
+        firebaseCall: suspend (GenerativeModel) -> GenerateContentResponse
+    ): Result<Bitmap> {
+        if (explicitKey.isNullOrBlank() && !isFirebaseAvailable()) {
+            Log.e(TAG, "AI failure [code=FIREBASE_UNAVAILABLE]: FirebaseApp is not initialized")
+            return Result.failure(AiServiceException("FIREBASE_UNAVAILABLE", AI_UNAVAILABLE_MESSAGE))
+        }
+
+        var lastFailure: Result<Bitmap>? = null
+        for ((index, modelName) in FALLBACK_MODEL_CHAIN.withIndex()) {
+            var attempt = try {
+                withTimeout(PER_MODEL_ATTEMPT_TIMEOUT_MS) {
+                    if (!explicitKey.isNullOrBlank()) {
+                        restCall(modelName)
+                    } else {
+                        executeFirebaseImageRequest(modelName) {
+                            val model = createFirebaseImageModel(
+                                modelName = modelName,
+                                aspectRatio = aspectRatio,
+                                imageSize = imageSize,
+                                systemInstructionText = systemInstructionText
+                            )
+                            firebaseCall(model)
+                        }
+                    }
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "AI failure [model=$modelName, code=TIMEOUT]: per-model attempt timed out", e)
+                Result.failure(AiServiceException("TIMEOUT", AI_UNAVAILABLE_MESSAGE, e))
+            }
+
+            // If a model rejects imageConfig (aspectRatio/imageSize) with HTTP_400 on Firebase AI Logic,
+            // retry the same model with safe default imageConfig (responseModalities only) before falling back.
+            val initialErrorCode = (attempt.exceptionOrNull() as? AiServiceException)?.errorCode ?: "UNKNOWN"
+            if (attempt.isFailure &&
+                explicitKey.isNullOrBlank() &&
+                initialErrorCode == "HTTP_400" &&
+                (aspectRatio != null || imageSize != null)
+            ) {
+                Log.w(TAG, "Model $modelName returned HTTP_400 with imageConfig; retrying with safe default config")
+                attempt = try {
+                    withTimeout(PER_MODEL_ATTEMPT_TIMEOUT_MS) {
+                        executeFirebaseImageRequest(modelName) {
+                            val safeModel = createFirebaseImageModel(
+                                modelName = modelName,
+                                aspectRatio = null,
+                                imageSize = null,
+                                systemInstructionText = systemInstructionText
+                            )
+                            firebaseCall(safeModel)
+                        }
+                    }
+                } catch (e: TimeoutCancellationException) {
+                    Log.e(TAG, "AI failure [model=$modelName, code=TIMEOUT]: safe-config retry timed out", e)
+                    Result.failure(AiServiceException("TIMEOUT", AI_UNAVAILABLE_MESSAGE, e))
+                }
+            }
+
+            if (attempt.isSuccess) {
+                lastSuccessfulModel = modelName
+                return attempt
+            }
+
+            lastFailure = attempt
+            val errorCode = (attempt.exceptionOrNull() as? AiServiceException)?.errorCode ?: "UNKNOWN"
+            if (!isRetryableModelError(errorCode) || index == FALLBACK_MODEL_CHAIN.lastIndex) {
+                return attempt
+            }
+            Log.w(TAG, "Model $modelName failed [code=$errorCode], trying fallback model ${FALLBACK_MODEL_CHAIN[index + 1]}")
+        }
+        return lastFailure ?: Result.failure(AiServiceException("AI_UNAVAILABLE", AI_UNAVAILABLE_MESSAGE))
+    }
+
     private suspend fun executeFirebaseImageRequest(
+        modelName: String = MODEL_NAME,
         block: suspend () -> GenerateContentResponse
     ): Result<Bitmap> {
         if (!isFirebaseAvailable()) {
@@ -315,15 +682,15 @@ object NanoBananaService {
         } catch (e: ResponseStoppedException) {
             val finishReason = e.response.candidates.firstOrNull()?.finishReason
             val errorCode = finishReason?.name ?: "RESPONSE_STOPPED"
-            Log.e(TAG, "AI failure [code=$errorCode]: response stopped", e)
+            Log.e(TAG, "AI failure [model=$modelName, code=$errorCode]: response stopped", e)
             Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
         } catch (e: FirebaseAIException) {
-            val errorCode = e::class.simpleName ?: "FIREBASE_AI_ERROR"
-            Log.e(TAG, "AI failure [code=$errorCode]: ${e.message}", e)
+            val errorCode = classifyFirebaseErrorCode(e)
+            Log.e(TAG, "AI failure [model=$modelName, code=$errorCode]: ${e.message}", e)
             Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, e))
         } catch (t: Throwable) {
-            val errorCode = t::class.simpleName ?: "FIREBASE_AI_ERROR"
-            Log.e(TAG, "AI failure [code=$errorCode]: ${t.message}", t)
+            val errorCode = classifyFirebaseErrorCode(t)
+            Log.e(TAG, "AI failure [model=$modelName, code=$errorCode]: ${t.message}", t)
             Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
         }
     }
@@ -368,54 +735,93 @@ object NanoBananaService {
     /**
      * Flood-fills only exterior border-connected solid background pixels to transparent (`alpha = 0`),
      * preserving enclosed interior whites (such as eyes, teeth, or inner highlight panels).
+     *
+     * Uses dominant-cluster sampling across the four extreme corners (immune to bottom-center
+     * character/spray-can contact and single-pixel corner artifacts) plus 1-pixel soft edge
+     * anti-alias feathering to eliminate white sticker halos around dark comic ink outlines.
      */
     fun knockoutSolidBackgroundToTransparent(src: Bitmap): Bitmap {
         val w = src.width
         val h = src.height
         if (w <= 0 || h <= 0) return src
-        val out = if (src.config == Bitmap.Config.ARGB_8888 && src.isMutable) {
-            src.copy(Bitmap.Config.ARGB_8888, true)
-        } else {
-            src.copy(Bitmap.Config.ARGB_8888, true)
-        }
+        val out = src.copy(Bitmap.Config.ARGB_8888, true)
 
         val pixels = IntArray(w * h)
         out.getPixels(pixels, 0, w, 0, 0, w, h)
 
-        // Determine majority opaque corner/border background color
-        val cornerIndices = intArrayOf(
-            0, w - 1, (h - 1) * w, (h - 1) * w + (w - 1),
-            w / 2, (h / 2) * w, (h / 2) * w + (w - 1), (h - 1) * w + w / 2
+        // Sample the 4 extreme corners (plus 1px-inset neighbors when image is >= 8x8)
+        // so a character touching bottom-center never poisons the background estimate.
+        val sampleCoords = mutableListOf(
+            0 to 0,
+            (w - 1) to 0,
+            0 to (h - 1),
+            (w - 1) to (h - 1)
         )
-        var sumR = 0
-        var sumG = 0
-        var sumB = 0
-        var opaqueSamples = 0
-        for (idx in cornerIndices) {
-            val c = pixels[idx]
-            if (AndroidColor.alpha(c) >= 200) {
-                sumR += AndroidColor.red(c)
-                sumG += AndroidColor.green(c)
-                sumB += AndroidColor.blue(c)
-                opaqueSamples++
-            }
+        if (w >= 8 && h >= 8) {
+            sampleCoords.add(1 to 0)
+            sampleCoords.add(0 to 1)
+            sampleCoords.add((w - 2) to 0)
+            sampleCoords.add((w - 1) to 1)
+            sampleCoords.add(1 to (h - 1))
+            sampleCoords.add(0 to (h - 2))
+            sampleCoords.add((w - 2) to (h - 1))
+            sampleCoords.add((w - 1) to (h - 2))
         }
-        if (opaqueSamples == 0) {
+
+        val opaqueSamples = sampleCoords.mapNotNull { (sx, sy) ->
+            val c = pixels[sy * w + sx]
+            if (AndroidColor.alpha(c) >= 200) c else null
+        }
+        if (opaqueSamples.isEmpty()) {
             // Borders are already transparent
             return out
         }
-        val bgR = sumR / opaqueSamples
-        val bgG = sumG / opaqueSamples
-        val bgB = sumB / opaqueSamples
-        val tolerance = 38
+
+        // Select the largest color cluster among corner samples (majority vote)
+        val clusterTolSq = 28 * 28
+        var bestCluster = emptyList<Int>()
+        for (seed in opaqueSamples) {
+            val sr = AndroidColor.red(seed)
+            val sg = AndroidColor.green(seed)
+            val sb = AndroidColor.blue(seed)
+            val members = opaqueSamples.filter { c ->
+                val dr = AndroidColor.red(c) - sr
+                val dg = AndroidColor.green(c) - sg
+                val db = AndroidColor.blue(c) - sb
+                dr * dr + dg * dg + db * db <= clusterTolSq
+            }
+            if (members.size > bestCluster.size) {
+                bestCluster = members
+            }
+        }
+
+        val bgR = bestCluster.sumOf { AndroidColor.red(it) } / bestCluster.size
+        val bgG = bestCluster.sumOf { AndroidColor.green(it) } / bestCluster.size
+        val bgB = bestCluster.sumOf { AndroidColor.blue(it) } / bestCluster.size
+
+        val isChromaGreenBg = bgG >= 165 && (bgG - maxOf(bgR, bgB)) >= 65
+
+        // Euclidean distance threshold (more accurate than per-channel box tolerance)
+        val solidTolSq = if (isChromaGreenBg) 72 * 72 else 46 * 46
+        val softEdgeTolSq = if (isChromaGreenBg) 128 * 128 else 96 * 96
+
+        fun colorDistSqToBg(c: Int): Int {
+            val dr = AndroidColor.red(c) - bgR
+            val dg = AndroidColor.green(c) - bgG
+            val db = AndroidColor.blue(c) - bgB
+            return dr * dr + dg * dg + db * db
+        }
+
+        fun isChromaGreenPixel(c: Int): Boolean {
+            val r = AndroidColor.red(c)
+            val g = AndroidColor.green(c)
+            val b = AndroidColor.blue(c)
+            return g >= 150 && (g - maxOf(r, b)) >= 60 && colorDistSqToBg(c) <= solidTolSq
+        }
 
         fun isBackgroundColor(c: Int): Boolean {
-            val a = AndroidColor.alpha(c)
-            if (a == 0) return false
-            val dr = kotlin.math.abs(AndroidColor.red(c) - bgR)
-            val dg = kotlin.math.abs(AndroidColor.green(c) - bgG)
-            val db = kotlin.math.abs(AndroidColor.blue(c) - bgB)
-            return dr <= tolerance && dg <= tolerance && db <= tolerance
+            if (AndroidColor.alpha(c) == 0) return false
+            return if (isChromaGreenBg) isChromaGreenPixel(c) else colorDistSqToBg(c) <= solidTolSq
         }
 
         val visited = BooleanArray(w * h)
@@ -448,6 +854,62 @@ object NanoBananaService {
             if (x < w - 1) enqueueIfBg(curr + 1)
             if (y > 0) enqueueIfBg(curr - w)
             if (y < h - 1) enqueueIfBg(curr + w)
+        }
+
+        // For chroma-green backgrounds, also knock out trapped interior background pockets
+        // (e.g., gaps between legs, arms on hips, or spray can loops) without ever touching white eyes/teeth.
+        if (isChromaGreenBg) {
+            for (idx in pixels.indices) {
+                if (!visited[idx] && AndroidColor.alpha(pixels[idx]) > 0 && isChromaGreenPixel(pixels[idx])) {
+                    visited[idx] = true
+                    pixels[idx] = AndroidColor.TRANSPARENT
+                }
+            }
+        }
+
+        // 2-pass soft anti-alias halo feathering (+ green spill suppression for chroma-green cutouts)
+        val minDist = kotlin.math.sqrt(solidTolSq.toDouble())
+        val maxDist = kotlin.math.sqrt(softEdgeTolSq.toDouble())
+        val span = (maxDist - minDist).coerceAtLeast(1.0)
+        val edgeDistance = IntArray(w * h) { if (visited[it]) 0 else 99 }
+        for (pass in 1..2) {
+            val prevLevel = pass - 1
+            for (y in 0 until h) {
+                val rowOffset = y * w
+                for (x in 0 until w) {
+                    val idx = rowOffset + x
+                    if (edgeDistance[idx] <= prevLevel) continue
+                    val touchesPrev =
+                        (x > 0 && edgeDistance[idx - 1] == prevLevel) ||
+                            (x < w - 1 && edgeDistance[idx + 1] == prevLevel) ||
+                            (y > 0 && edgeDistance[idx - w] == prevLevel) ||
+                            (y < h - 1 && edgeDistance[idx + w] == prevLevel)
+                    if (!touchesPrev) continue
+                    edgeDistance[idx] = pass
+
+                    val c = pixels[idx]
+                    val a = AndroidColor.alpha(c)
+                    if (a == 0) continue
+                    var r = AndroidColor.red(c)
+                    var g = AndroidColor.green(c)
+                    var b = AndroidColor.blue(c)
+                    val dSq = colorDistSqToBg(c)
+                    if (dSq < softEdgeTolSq) {
+                        val dist = kotlin.math.sqrt(dSq.toDouble())
+                        val rawFactor = ((dist - minDist) / span).coerceIn(0.0, 1.0)
+                        val factor = if (pass == 1) rawFactor else (0.5 + 0.5 * rawFactor)
+                        val newAlpha = (a * factor).toInt().coerceIn(0, 255)
+                        if (isChromaGreenBg && g > maxOf(r, b)) {
+                            g = maxOf(r, b)
+                        }
+                        pixels[idx] = AndroidColor.argb(newAlpha, r, g, b)
+                    } else if (isChromaGreenBg && pass == 1 && g > maxOf(r, b) + 24) {
+                        // Despill green fringe on opaque 1px ink border
+                        g = maxOf(r, b) + 12
+                        pixels[idx] = AndroidColor.argb(a, r, g.coerceAtMost(255), b)
+                    }
+                }
+            }
         }
 
         out.setPixels(pixels, 0, w, 0, 0, w, h)
@@ -622,10 +1084,22 @@ object NanoBananaService {
     private fun executeRestImageRequest(
         promptText: String,
         inputBitmap: Bitmap?,
-        apiKey: String
+        apiKey: String,
+        modelName: String = MODEL_NAME,
+        aspectRatio: NanoBananaAspectRatio? = null,
+        imageSize: ImageSize? = null,
+        systemInstructionText: String = MURAL_SYSTEM_INSTRUCTION
     ): Result<Bitmap> {
         return try {
+            val supportsImageSize = modelName == MODEL_NAME || modelName == MODEL_PREVIEW
             val requestJson = JSONObject().apply {
+                put("systemInstruction", JSONObject().apply {
+                    put("parts", JSONArray().apply {
+                        put(JSONObject().apply {
+                            put("text", systemInstructionText)
+                        })
+                    })
+                })
                 val parts = JSONArray().apply {
                     if (inputBitmap != null) {
                         if (inputBitmap.isRecycled) {
@@ -633,7 +1107,12 @@ object NanoBananaService {
                             return Result.failure(AiServiceException("RECYCLED_INPUT_BITMAP", AI_UNAVAILABLE_MESSAGE))
                         }
                         val stream = ByteArrayOutputStream()
-                        val compressed = inputBitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream)
+                        val usePng = inputBitmap.hasAlpha()
+                        val compressed = if (usePng) {
+                            inputBitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+                        } else {
+                            inputBitmap.compress(Bitmap.CompressFormat.JPEG, 92, stream)
+                        }
                         if (!compressed) {
                             Log.e(TAG, "AI failure [code=BITMAP_COMPRESS_FAILED]: failed to compress inputBitmap")
                             return Result.failure(AiServiceException("BITMAP_COMPRESS_FAILED", AI_UNAVAILABLE_MESSAGE))
@@ -641,7 +1120,7 @@ object NanoBananaService {
                         val base64 = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
                         put(JSONObject().apply {
                             put("inline_data", JSONObject().apply {
-                                put("mime_type", "image/jpeg")
+                                put("mime_type", if (usePng) "image/png" else "image/jpeg")
                                 put("data", base64)
                             })
                         })
@@ -660,10 +1139,27 @@ object NanoBananaService {
                         put("TEXT")
                         put("IMAGE")
                     })
+                    if (aspectRatio != null || (imageSize != null && supportsImageSize)) {
+                        put("imageConfig", JSONObject().apply {
+                            if (aspectRatio != null) {
+                                put("aspectRatio", aspectRatio.restValue)
+                            }
+                            if (imageSize != null && supportsImageSize) {
+                                val sizeStr = when (imageSize) {
+                                    ImageSize.SIZE_512 -> "512px"
+                                    ImageSize.SIZE_1K -> "1K"
+                                    ImageSize.SIZE_2K -> "2K"
+                                    ImageSize.SIZE_4K -> "4K"
+                                    else -> "1K"
+                                }
+                                put("imageSize", sizeStr)
+                            }
+                        })
+                    }
                 })
             }
 
-            val url = "$REST_BASE_URL/$MODEL_NAME:generateContent?key=${apiKey.trim()}"
+            val url = "$REST_BASE_URL/$modelName:generateContent?key=${apiKey.trim()}"
             val body = requestJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
             val request = Request.Builder().url(url).post(body).build()
 
@@ -671,7 +1167,7 @@ object NanoBananaService {
                 if (!response.isSuccessful) {
                     val err = response.body?.string().orEmpty()
                     val errorCode = "HTTP_${response.code}"
-                    Log.e(TAG, "AI failure [code=$errorCode] for $MODEL_NAME: $err")
+                    Log.e(TAG, "AI failure [code=$errorCode] for $modelName: $err")
                     return Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE))
                 }
                 val respBody = response.body?.string().orEmpty()
@@ -681,7 +1177,7 @@ object NanoBananaService {
             throw e
         } catch (t: Throwable) {
             val errorCode = t::class.simpleName ?: "REST_ERROR"
-            Log.e(TAG, "AI failure [code=$errorCode]: ${t.message}", t)
+            Log.e(TAG, "AI failure [model=$modelName, code=$errorCode]: ${t.message}", t)
             Result.failure(AiServiceException(errorCode, AI_UNAVAILABLE_MESSAGE, t))
         }
     }
@@ -714,8 +1210,10 @@ object NanoBananaService {
                     if (mimeType.isNotBlank() && !mimeType.startsWith("image/")) continue
                     val base64Data = inlineData.optString("data")
                     if (base64Data.isNotBlank()) {
-                        val bytes = Base64.decode(base64Data, Base64.DEFAULT)
-                        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        val decoded = runCatching {
+                            val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        }.getOrNull()
                         if (decoded != null) {
                             return Result.success(decoded)
                         }

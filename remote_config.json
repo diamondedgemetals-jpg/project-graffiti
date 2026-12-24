@@ -1,0 +1,12 @@
+{
+  "conditions": [],
+  "parameters": {
+    "flag_secure_mode": {
+      "defaultValue": {
+        "value": "free_only"
+      },
+      "description": "Controls Android FLAG_SECURE screenshot/recording protection remotely without an app rebuild. Allowed values: 'free_only' (ON for free users, OFF for paid users), 'always_on' (forced ON for everyone), 'always_off' (OFF for everyone).",
+      "valueType": "STRING"
+    }
+  }
+}

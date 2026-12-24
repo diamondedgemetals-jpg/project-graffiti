@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
@@ -125,6 +126,8 @@ fun WildstyleStudioPage(
     onDeletePiece: (() -> Unit)? = null,
     onCommitSnapshot: ((GraffitiConfig) -> Unit)? = null,
     onSelectTemplate: ((WildstyleTemplate) -> Unit)? = null,
+    onOpenAccountProfile: (() -> Unit)? = null,
+    isSignedIn: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
@@ -383,6 +386,30 @@ fun WildstyleStudioPage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (onOpenAccountProfile != null) {
+                    Surface(
+                        color = Color(0xCC141724),
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSignedIn) Color(0xFF8CFF50).copy(alpha = 0.75f) else Color(0xFF00DCFF).copy(alpha = 0.7f)
+                        ),
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clickable { onOpenAccountProfile() }
+                            .testTag("btn_wildstyle_account")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.AccountCircle,
+                                contentDescription = "Artist Profile & Sign In",
+                                tint = if (isSignedIn) Color(0xFF8CFF50) else Color(0xFF00DCFF),
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                }
+
                 Surface(
                     color = if (hasPaidAccess) Color(0xCC192A22) else Color(0xCC2A2012),
                     shape = RoundedCornerShape(14.dp),
