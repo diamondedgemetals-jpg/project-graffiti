@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -50,8 +53,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush as ComposeBrush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -76,10 +82,14 @@ fun GeminiGraffitiAiCard(
     onSwitchToDrawingCanvas: () -> Unit,
     wallet: UserWalletState = UserWalletState(),
     isGeneratingCharacter: Boolean = false,
+    isGeneratingGraffiti4k: Boolean = false,
+    lastGeneratedGraffiti4k: Bitmap? = null,
     isExternalAiBusy: Boolean = false,
     onGenerateDesign: ((String, (GeminiGraffitiDesign?) -> Unit) -> Unit)? = null,
     onSuggestTags: ((String, (List<String>) -> Unit) -> Unit)? = null,
     onGenerateCustomCharacter: ((String, Boolean, (Boolean, String) -> Unit) -> Unit)? = null,
+    onGenerateGraffiti4k: ((String, String, (Boolean, String) -> Unit) -> Unit)? = null,
+    onSaveGraffiti4kToBlackbook: ((Bitmap, String) -> Unit)? = null,
     onRequirePro: (String) -> Unit = {},
     onReportAi: (AiReportSurface, String, String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
@@ -88,24 +98,29 @@ fun GeminiGraffitiAiCard(
     val focusManager = LocalFocusManager.current
 
     var userPrompt by remember { mutableStateOf("") }
+    var custom4kTagInput by remember(currentConfig.text) { mutableStateOf(currentConfig.text) }
     var isGenerating by remember { mutableStateOf(false) }
     var lastGeneratedDesign by remember { mutableStateOf<GeminiGraffitiDesign?>(null) }
     var suggestedTags by remember { mutableStateOf<List<String>>(emptyList()) }
     var isGeneratingTags by remember { mutableStateOf(false) }
     var onSprayCan by remember { mutableStateOf(false) }
     var isLocalGeneratingCharacter by remember { mutableStateOf(false) }
+    var isLocalGenerating4k by remember { mutableStateOf(false) }
+    var local4kBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var characterStatus by remember { mutableStateOf<String?>(null) }
     var aiErrorStatus by remember { mutableStateOf<String?>(null) }
     var isExpanded by remember { mutableStateOf(false) }
 
     val effectiveGeneratingCharacter = isGeneratingCharacter || isLocalGeneratingCharacter
-    val isAnyAiBusy = isGenerating || isGeneratingTags || effectiveGeneratingCharacter || isExternalAiBusy
-    val outOfCreditsMsg = if (!wallet.hasPaidAccess) {
-        "🔒 AI Studio requires a paid plan or AI Spray Can pack."
+    val effectiveGenerating4k = isGeneratingGraffiti4k || isLocalGenerating4k
+    val displayed4kBitmap = lastGeneratedGraffiti4k ?: local4kBitmap
+    val isAnyAiBusy = isGenerating || isGeneratingTags || effectiveGeneratingCharacter || effectiveGenerating4k || isExternalAiBusy
+    val outOfCreditsMsg = if (!wallet.hasPaidAccess && wallet.freeTokens <= 0) {
+        "🔒 AI Studio requires a paid plan, AI Spray Can pack, or rewarded token."
     } else {
         "🔒 Out of AI Paint spray cans. Top up or activate BYOK."
     }
-    fun hasAiQuota(): Boolean = wallet.hasPaidAccess && (wallet.canUseByok || wallet.aiCredits > 0)
+    fun hasAiQuota(): Boolean = com.example.model.canGenerateAi(wallet).allowed
 
     val quickConcepts = listOf(
         "☣️ Toxic Acid Drip" to "Toxic lime green acid drip burner with neon magenta halo and radioactive mist",
@@ -555,6 +570,177 @@ fun GeminiGraffitiAiCard(
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
                                 )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Dedicated 4K Gemini Custom Graffiti Request CTA (subscription & credit aware)
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF191D2E)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, Color(0xFFFFDC00).copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "👑 4K GEMINI GRAFFITI KING REQUEST",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 0.4.sp,
+                                    color = Color(0xFFFFDC00)
+                                )
+                                Text(
+                                    text = wallet.tier.displayName,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF00DCFF)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            OutlinedTextField(
+                                value = custom4kTagInput,
+                                onValueChange = { custom4kTagInput = it.take(24) },
+                                label = { Text("Word / Tag to Paint in 4K", fontSize = 10.sp) },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedBorderColor = Color(0xFFFFDC00),
+                                    unfocusedBorderColor = Color(0xFF2C3247),
+                                    focusedLabelColor = Color(0xFFFFDC00),
+                                    unfocusedLabelColor = Color(0xFF8E95AA)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("input_gemini_4k_tag")
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            val cta4kLabel = when {
+                                wallet.canUseByok -> "✨ GENERATE 4K GRAFFITI ART (🔑 BYOK ∞)"
+                                hasAiQuota() -> "✨ GENERATE 4K GRAFFITI ART (1 AI • ${wallet.aiCredits} LEFT)"
+                                else -> "🔒 UNLOCK 4K GEMINI GRAFFITI ART"
+                            }
+
+                            Button(
+                                onClick = {
+                                    if (isAnyAiBusy) return@Button
+                                    focusManager.clearFocus()
+                                    if (!hasAiQuota()) {
+                                        onRequirePro(outOfCreditsMsg)
+                                        return@Button
+                                    }
+                                    val reqTag = custom4kTagInput.trim().ifBlank { currentConfig.text }
+                                    val reqPrompt = userPrompt.trim().ifBlank {
+                                        "Full-color NYC wildstyle graffiti burner with interlocking arrows, neon cyan, lime, yellow, orange & magenta fades, 3D black drop blocks, white highlights, drips and brick wall texture"
+                                    }
+                                    aiErrorStatus = null
+                                    characterStatus = null
+                                    if (onGenerateGraffiti4k != null) {
+                                        onGenerateGraffiti4k(reqPrompt, reqTag) { ok, msg ->
+                                            characterStatus = if (ok) msg else AI_UNAVAILABLE_MESSAGE
+                                        }
+                                    } else {
+                                        scope.launch {
+                                            isLocalGenerating4k = true
+                                            try {
+                                                val res = GeminiCharacterStickerService.generateGraffitiArt4k(
+                                                    prompt = reqPrompt,
+                                                    tagText = reqTag
+                                                )
+                                                res.onSuccess { bmp ->
+                                                    local4kBitmap = bmp
+                                                    characterStatus = "🎨 4K Gemini Graffiti artwork generated!"
+                                                }.onFailure {
+                                                    aiErrorStatus = AI_UNAVAILABLE_MESSAGE
+                                                }
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (_: Exception) {
+                                                aiErrorStatus = AI_UNAVAILABLE_MESSAGE
+                                            } finally {
+                                                isLocalGenerating4k = false
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !isAnyAiBusy,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFFFDC00),
+                                    contentColor = Color.Black
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .testTag("btn_gemini_generate_4k")
+                            ) {
+                                if (effectiveGenerating4k) {
+                                    CircularProgressIndicator(
+                                        color = Color.Black,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("GENERATING 4K ART...", fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                } else {
+                                    Text(
+                                        text = cta4kLabel,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            displayed4kBitmap?.let { bmp4k ->
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Image(
+                                    bitmap = bmp4k.asImageBitmap(),
+                                    contentDescription = "4K Gemini Graffiti Output",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .border(1.dp, Color(0xFF00DCFF), RoundedCornerShape(8.dp))
+                                        .testTag("img_gemini_4k_preview")
+                                )
+                                if (onSaveGraffiti4kToBlackbook != null) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            onSaveGraffiti4kToBlackbook(
+                                                bmp4k,
+                                                custom4kTagInput.trim().ifBlank { currentConfig.text }
+                                            )
+                                        },
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF8CFF50)),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(34.dp)
+                                            .testTag("btn_save_4k_blackbook")
+                                    ) {
+                                        Text(
+                                            text = "SAVE 4K ART TO BLACKBOOK",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

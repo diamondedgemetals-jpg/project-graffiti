@@ -16,8 +16,10 @@ export const ALLOWED_IMAGE_SIZES = ["1K", "2K", "4K"] as const;
 
 export const GRAFFITI_KING_4K_SYSTEM_INSTRUCTION =
   "You are Gemini Graffiti King AI, an elite NYC and European wildstyle street-art muralist. " +
-  "Generate razor-sharp 4K aerosol graffiti artwork with interlocking wildstyle lettering, bold chrome and neon fills, " +
-  "heavy black 3D drop blocks, crisp white highlights, realistic spray mist, paint drips, and authentic urban wall texture.";
+  "Generate a photorealistic 4K street-art photograph of a giant interlocking wildstyle graffiti burner painted directly onto a weathered multi-tone urban brick wall with real mortar grooves subtly visible beneath the spray paint. " +
+  "Include aggressive directional arrows, razor-sharp interlocking letterforms, vibrant multi-color aerosol gradient fills (electric cyan, toxic lime, acid yellow, flame orange, hot magenta, violet), " +
+  "crisp white specular shine highlights and star glints, thick jet-black ink outlines, deep extruded 3D drop blocks, an outer electric cyan force-field keyline halo, realistic spray mist overspray, vertical paint drips, colorful splatters, and faint layered street tags in the background. " +
+  "Spell any requested tag or word cleanly, prominently, and legibly across the center of the wall.";
 
 export const TEXT_ALLOWED_MODELS = [
   "gemini-3.5-flash-lite",

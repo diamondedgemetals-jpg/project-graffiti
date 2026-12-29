@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
+
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -113,10 +115,14 @@ fun WildstyleStudioPage(
     hasCustomWall: Boolean = false,
     isGeneratingCharacter: Boolean = false,
     isExternalAiBusy: Boolean = false,
+    isGeneratingGraffiti4k: Boolean = false,
+    lastGeneratedGraffiti4k: Bitmap? = null,
     onClearCustomWall: () -> Unit = {},
     onGenerateGeminiDesign: ((String, (GeminiGraffitiDesign?) -> Unit) -> Unit)? = null,
     onSuggestGeminiTags: ((String, (List<String>) -> Unit) -> Unit)? = null,
     onGenerateCustomCharacter: ((String, Boolean, (Boolean, String) -> Unit) -> Unit)? = null,
+    onGenerateGraffiti4k: ((String, String, (Boolean, String) -> Unit) -> Unit)? = null,
+    onSaveGraffiti4kToBlackbook: ((Bitmap, String) -> Unit)? = null,
     onRequireAiUpgrade: (String) -> Unit = { _ -> onRequirePro() },
     onReportAi: (AiReportSurface, String, String) -> Unit = { _, _, _ -> },
     canUndo: Boolean? = null,
@@ -1117,10 +1123,14 @@ fun WildstyleStudioPage(
                         onSwitchToDrawingCanvas = onSwitchToDrawingCanvas,
                         wallet = wallet,
                         isGeneratingCharacter = isGeneratingCharacter,
+                        isGeneratingGraffiti4k = isGeneratingGraffiti4k,
+                        lastGeneratedGraffiti4k = lastGeneratedGraffiti4k,
                         isExternalAiBusy = isExternalAiBusy,
                         onGenerateDesign = onGenerateGeminiDesign,
                         onSuggestTags = onSuggestGeminiTags,
                         onGenerateCustomCharacter = onGenerateCustomCharacter,
+                        onGenerateGraffiti4k = onGenerateGraffiti4k,
+                        onSaveGraffiti4kToBlackbook = onSaveGraffiti4kToBlackbook,
                         onRequirePro = onRequireAiUpgrade,
                         onReportAi = onReportAi,
                         modifier = Modifier.padding(vertical = 4.dp)

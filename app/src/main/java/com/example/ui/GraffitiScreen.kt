@@ -135,6 +135,8 @@ fun GraffitiScreen(
     val showAdFreeDialog by viewModel.showAdFreeDialog.collectAsStateWithLifecycle()
     val customWallBitmap by viewModel.customWallBitmap.collectAsStateWithLifecycle()
     val isGeneratingCharacter by viewModel.isGeneratingCharacter.collectAsStateWithLifecycle()
+    val isGeneratingGraffiti4k by viewModel.isGeneratingGraffiti4k.collectAsStateWithLifecycle()
+    val lastGeneratedGraffiti4k by viewModel.lastGeneratedGraffiti4k.collectAsStateWithLifecycle()
     val canUndoWildstyle by viewModel.canUndoWildstyle.collectAsStateWithLifecycle()
     val canRedoWildstyle by viewModel.canRedoWildstyle.collectAsStateWithLifecycle()
     val pendingDeepLink by EngageDeepLinkRouter.pendingRoute.collectAsStateWithLifecycle()
@@ -811,6 +813,25 @@ fun GraffitiScreen(
                                     cb(ok, msg)
                                 }
                             )
+                        },
+                        isGeneratingGraffiti4k = isGeneratingGraffiti4k,
+                        lastGeneratedGraffiti4k = lastGeneratedGraffiti4k,
+                        onGenerateGraffiti4k = { prompt, tagText, cb ->
+                            viewModel.generateCustomGraffiti4k(
+                                prompt = prompt,
+                                tagText = tagText,
+                                applyToWall = true,
+                                onOutOfCredits = { openAiPaywall() },
+                                onComplete = { ok, msg ->
+                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    cb(ok, msg)
+                                }
+                            )
+                        },
+                        onSaveGraffiti4kToBlackbook = { bmp, title ->
+                            viewModel.save4kGraffitiToBlackbook(bmp, title) { _, msg ->
+                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                            }
                         },
                         onRequireAiUpgrade = { note -> openAiPaywall(note) },
                         onReportAi = { surface, promptExcerpt, modelName ->

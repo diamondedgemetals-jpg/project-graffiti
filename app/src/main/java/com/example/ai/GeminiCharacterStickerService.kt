@@ -61,8 +61,10 @@ object GeminiCharacterStickerService {
 
     private const val GRAFFITI_KING_4K_SYSTEM_INSTRUCTION =
         "You are Gemini Graffiti King AI, an elite NYC and European wildstyle street-art muralist. " +
-            "Generate razor-sharp 4K aerosol graffiti artwork with interlocking wildstyle lettering, bold chrome and neon fills, " +
-            "heavy black 3D drop blocks, crisp white highlights, realistic spray mist, paint drips, and authentic urban wall texture."
+            "Generate a photorealistic 4K street-art photograph of a giant interlocking wildstyle graffiti burner painted directly onto a weathered multi-tone urban brick wall with real mortar grooves subtly visible beneath the spray paint. " +
+            "Include aggressive directional arrows, razor-sharp interlocking letterforms, vibrant multi-color aerosol gradient fills (electric cyan, toxic lime, acid yellow, flame orange, hot magenta, violet), " +
+            "crisp white specular shine highlights and star glints, thick jet-black ink outlines, deep extruded 3D drop blocks, an outer electric cyan force-field keyline halo, realistic spray mist overspray, vertical paint drips, colorful splatters, and faint layered street tags in the background. " +
+            "Spell any requested tag or word cleanly, prominently, and legibly across the center of the wall."
 
     // Flag indicating whether the last generation returned a real AI bitmap
     @Volatile
@@ -225,6 +227,7 @@ object GeminiCharacterStickerService {
      */
     suspend fun generateGraffitiArt4k(
         prompt: String,
+        tagText: String = "",
         aspectRatio: String = "16:9",
         imageSize: String = "4K",
         customApiKey: String? = null
@@ -232,9 +235,17 @@ object GeminiCharacterStickerService {
         lastGenerationWasRealAi = false
         lastSuccessfulModel = null
         val cleaned = prompt.trim(' ', '"', '\'', '\t', '\n', '\r')
-        if (cleaned.isBlank()) {
+        val cleanedTag = tagText.trim(' ', '"', '\'', '\t', '\n', '\r').take(24)
+        if (cleaned.isBlank() && cleanedTag.isBlank()) {
             return@withContext Result.failure(AiServiceException("BLANK_INPUT", AI_UNAVAILABLE_MESSAGE))
         }
+        val tagClause = if (cleanedTag.isNotBlank()) {
+            "Spell the graffiti burner text exactly as \"$cleanedTag\" in huge interlocking wildstyle letters across the wall. "
+        } else {
+            ""
+        }
+        val enrichedPrompt = "${tagClause}${cleaned.ifBlank { "Full-color NYC wildstyle graffiti burner with arrows, 3D blocks, cyan keyline halo, drips, splatters, and star glints on weathered brick wall" }}. " +
+            "Ultra-sharp 4K photorealistic street photography, natural brick wall texture and mortar lines showing through aerosol paint, vibrant cyan/lime/yellow/orange/magenta/purple fades, crisp black outlines, white highlights, authentic drips and background street tags."
         val explicitKey = customApiKey?.trim()
         if (!explicitKey.isNullOrBlank() && explicitKey.length < 20) {
             return@withContext Result.failure(AiServiceException("INVALID_BYOK_KEY", AI_UNAVAILABLE_MESSAGE))
@@ -242,7 +253,7 @@ object GeminiCharacterStickerService {
         if (!explicitKey.isNullOrBlank()) {
             for (modelName in FALLBACK_MODEL_CHAIN) {
                 val attempt = executeRestImageRequest(
-                    promptText = cleaned,
+                    promptText = enrichedPrompt,
                     apiKey = explicitKey,
                     modelName = modelName,
                     systemInstruction = GRAFFITI_KING_4K_SYSTEM_INSTRUCTION,
@@ -259,7 +270,7 @@ object GeminiCharacterStickerService {
         }
         val serverResult = executeImageViaRenderBackend(
             functionName = "aiGraffitiArt",
-            promptText = cleaned,
+            promptText = enrichedPrompt,
             systemInstruction = GRAFFITI_KING_4K_SYSTEM_INSTRUCTION,
             aspectRatio = aspectRatio,
             imageSize = imageSize

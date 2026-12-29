@@ -267,6 +267,12 @@ class GraffitiViewModel(
     private val _isGeneratingCharacter = MutableStateFlow(false)
     val isGeneratingCharacter: StateFlow<Boolean> = _isGeneratingCharacter.asStateFlow()
 
+    private val _isGeneratingGraffiti4k = MutableStateFlow(false)
+    val isGeneratingGraffiti4k: StateFlow<Boolean> = _isGeneratingGraffiti4k.asStateFlow()
+
+    private val _lastGeneratedGraffiti4k = MutableStateFlow<Bitmap?>(null)
+    val lastGeneratedGraffiti4k: StateFlow<Bitmap?> = _lastGeneratedGraffiti4k.asStateFlow()
+
     private val _pendingOpenCloudSync = MutableStateFlow(false)
     val pendingOpenCloudSync: StateFlow<Boolean> = _pendingOpenCloudSync.asStateFlow()
 
@@ -2450,6 +2456,129 @@ class GraffitiViewModel(
                 _isGeneratingCharacter.value = false
             }
             completion?.let { (ok, msg) -> onComplete(ok, msg) }
+        }
+    }
+
+    fun generateCustomGraffiti4k(
+        prompt: String,
+        tagText: String = "",
+        applyToWall: Boolean = true,
+        onOutOfCredits: () -> Unit = {},
+        onComplete: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        if (!com.example.model.canGenerateAi(_wallet.value).allowed) {
+            val msg = "🔒 Out of AI Paint spray cans. Top up or activate BYOK."
+            onOutOfCredits()
+            onComplete(false, msg)
+            return
+        }
+        val cleanedPrompt = prompt.trim(' ', '"', '\'', '\t', '\n', '\r')
+        val cleanedTag = tagText.trim(' ', '"', '\'', '\t', '\n', '\r').take(24)
+        if (cleanedPrompt.isBlank() && cleanedTag.isBlank()) {
+            onComplete(false, AI_UNAVAILABLE_MSG)
+            return
+        }
+
+        val reservation = tryReserveAiSlot()
+        if (!reservation.allowed) {
+            val msg = "🔒 Out of AI Paint spray cans. Top up or activate BYOK."
+            onOutOfCredits()
+            onComplete(false, msg)
+            return
+        }
+
+        viewModelScope.launch {
+            var succeeded = false
+            var completion: Pair<Boolean, String>? = null
+            _isGeneratingGraffiti4k.value = true
+            try {
+                withTimeout(95_000L) {
+                    val customKey = if (reservation.usedByok) reservation.customKey else null
+                    val result = GeminiCharacterStickerService.generateGraffitiArt4k(
+                        prompt = cleanedPrompt,
+                        tagText = cleanedTag,
+                        aspectRatio = "16:9",
+                        imageSize = "4K",
+                        customApiKey = customKey
+                    )
+                    result.fold(
+                        onSuccess = { bitmap ->
+                            succeeded = true
+                            _lastGeneratedGraffiti4k.value = bitmap
+                            if (applyToWall) {
+                                applyCustomWallBitmap(bitmap)
+                            }
+                            completion = true to "🎨 4K Gemini Graffiti artwork generated!"
+                        },
+                        onFailure = { error ->
+                            succeeded = false
+                            val errorCode = extractAiErrorCode(error)
+                            val userMsg = GeminiAiSupport.userFacingMessageForErrorCode(errorCode)
+                            Log.e("GraffitiViewModel", "4K graffiti generation failed [code=$errorCode]", error)
+                            completion = false to userMsg
+                        }
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                succeeded = false
+                Log.e("GraffitiViewModel", "4K graffiti generation timed out", e)
+                completion = false to AI_UNAVAILABLE_MSG
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                succeeded = false
+                Log.e("GraffitiViewModel", "4K graffiti generation exception", e)
+                completion = false to AI_UNAVAILABLE_MSG
+            } finally {
+                releaseAiSlot(
+                    deductCredit = succeeded && !reservation.usedByok,
+                    usedByok = reservation.usedByok
+                )
+                _isGeneratingGraffiti4k.value = false
+            }
+            completion?.let { (ok, msg) -> onComplete(ok, msg) }
+        }
+    }
+
+    fun save4kGraffitiToBlackbook(
+        bitmap: Bitmap,
+        title: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        if (!canSaveToBlackbook()) {
+            val msg = if (_subscriptionTier.value == SubscriptionTier.PACKOUT_PRO) {
+                "Black Book limit reached (3/3 items). Upgrade to Pro Plus for unlimited saves!"
+            } else {
+                "Black Book saving requires a Pro subscription or paid credit pack."
+            }
+            onResult(false, msg)
+            return
+        }
+        viewModelScope.launch {
+            val cleanTitle = title.trim().ifBlank { _config.value.text.ifBlank { "4K Gemini Piece" } }
+            val fileName = "gemini_4k_${System.currentTimeMillis()}.png"
+            val savedFileOk = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(appContext.filesDir, AI_BLACKBOOK_DIR).apply { mkdirs() }
+                    File(dir, fileName).outputStream().use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+                }.getOrDefault(false)
+            }
+            if (!savedFileOk) {
+                onResult(false, "Could not save 4K artwork to Blackbook.")
+                return@launch
+            }
+            val extraJson = org.json.JSONObject().apply {
+                put(SavedGraffiti.EXTRA_KEY_AI_IMAGE_FILE_NAME, fileName)
+            }.toString()
+            val entity = SavedGraffiti.fromConfig(cleanTitle, _config.value).copy(
+                extraConfigJson = extraJson
+            )
+            repository.save(entity)
+            recordSaveUsed()
+            runCatching { EngagePublisher.publishContinuation(appContext) }
+            onResult(true, "4K Gemini piece saved to Blackbook! 🎨")
         }
     }
 
