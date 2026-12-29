@@ -290,7 +290,7 @@ fun LegalDocsDialog(
 @Composable
 private fun TermsOfServiceContent() {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        LegalHeader("Last Updated: December 2026 (Version 3.18.11)")
+        LegalHeader("Last Updated: December 2026 (Version 3.18.23)")
 
         LegalSectionTitle("1. Agreement to Terms")
         LegalParagraph("By installing, accessing, or using Project Graffiti (\"the Application\"), you agree to be bound by these Terms of Service. If you do not agree to these Terms, do not install or use the Application.")
@@ -333,7 +333,7 @@ private fun TermsOfServiceContent() {
 @Composable
 private fun PrivacyPolicyContent() {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        LegalHeader("Last Updated: December 2026 (Version 3.18.11)")
+        LegalHeader("Last Updated: December 2026 (Version 3.18.23)")
 
         LegalSectionTitle("1. Privacy Overview & Local-First Default")
         LegalParagraph("Your privacy is essential. Project Graffiti operates locally on your device by default without requiring an account. Certain optional or platform features—including Google Sign-In Cloud Sync, AI image/character synthesis, in-app AI misconduct reporting, AdMob ads, Google Play Billing, and Firebase App Check—communicate with third-party services described below. We never sell or rent your personal data, and we do not access device contacts, precise GPS location, camera rolls, or microphone audio without explicit user action.")

@@ -387,7 +387,7 @@ export async function consumeSprayCanTokenHandler(
       eventType: "TOKEN_CONSUME",
       tokenKind: consumedKind,
       delta: -1,
-      source: (input.source ?? "nano_banana_ai").trim() || "nano_banana_ai",
+      source: (input.source ?? "gemini_ai").trim() || "gemini_ai",
       adUnitId: "",
       publisherId: expectedPublisherId,
       appVersionCode: typeof input.appVersionCode === "number" && input.appVersionCode > 0 ? input.appVersionCode : 1,

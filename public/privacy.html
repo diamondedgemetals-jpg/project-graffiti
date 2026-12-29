@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Privacy Policy — Project Graffiti</title>
+  <meta name="description" content="Privacy Policy, AI Misconduct Reporting disclosures, and Data/Account Deletion instructions for Project Graffiti (Version 3.18.23, December 2026).">
+  <style>
+    :root {
+      --bg: #14141C;
+      --surface: #1B1D28;
+      --surface-alt: #10121B;
+      --border: #2C3247;
+      --text: #E6EAF2;
+      --muted: #A8B2C8;
+      --cyan: #00DCFF;
+      --gold: #FFDC00;
+      --pink: #FF50B4;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.68;
+      font-size: 16px;
+    }
+    .wrap { max-width: 860px; margin: 0 auto; padding: 24px 16px 56px; }
+    header, main {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .meta {
+      color: var(--cyan);
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+    h1 { margin: 0 0 8px; font-size: 28px; color: #FFFFFF; }
+    h2 { margin: 26px 0 8px; font-size: 19px; color: var(--gold); border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+    section:first-child h2 { margin-top: 0; }
+    section { scroll-margin-top: 24px; }
+    .callout {
+      background: var(--surface-alt);
+      border: 1px solid var(--pink);
+      border-radius: 12px;
+      padding: 16px;
+      margin-top: 12px;
+    }
+    p, li { color: var(--text); }
+    ul, ol { padding-left: 20px; }
+    li { margin-bottom: 8px; }
+    nav { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+    nav a {
+      color: #FFFFFF;
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 700;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+    }
+    nav a[aria-current="page"] { border-color: var(--cyan); color: var(--cyan); }
+    nav a:hover, nav a:focus-visible, a:focus-visible {
+      border-color: var(--gold);
+      outline: 2px solid var(--gold);
+      outline-offset: 2px;
+    }
+    a { color: var(--cyan); }
+    code { background: var(--surface-alt); padding: 2px 6px; border-radius: 6px; font-size: 0.9em; color: var(--gold); }
+    @media print {
+      body { background: #FFFFFF; color: #111111; }
+      header, main, .callout { background: #FFFFFF; border-color: #CCCCCC; }
+      h1, h2, p, li, a { color: #111111; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="meta">Last Updated: December 2026 • Version 3.18.23 • com.aistudio.graffiti.qpmkrz</div>
+      <h1>Project Graffiti — Privacy Policy</h1>
+      <nav aria-label="Document navigation">
+        <a href="/">Overview</a>
+        <a href="/terms.html">Terms of Service</a>
+        <a href="/privacy.html" aria-current="page">Privacy Policy</a>
+        <a href="#deletion">Data &amp; Account Deletion</a>
+      </nav>
+    </header>
+
+    <main>
+      <section id="commitment">
+        <h2>1. Privacy Overview &amp; Local-First Default</h2>
+        <p>Your privacy is essential. Project Graffiti operates locally on your device by default without requiring an account. Certain optional or platform features—including Google Sign-In Cloud Sync, AI image/character synthesis, in-app AI misconduct reporting, AdMob ads, Google Play Billing, and Firebase App Check—communicate with third-party services described below. We never sell or rent your personal data, and we do not access device contacts, precise GPS location, camera rolls, or microphone audio without explicit user action.</p>
+      </section>
+
+      <section id="local-storage">
+        <h2>2. Local Storage, Dynamic Screen Privacy (FLAG_SECURE) &amp; BYOK Keys</h2>
+        <ul>
+          <li><strong>Local Studio Data:</strong> Blackbook pieces, custom character sticker PNGs, customized quick-set buttons, wallet credit/purchase status, and personal palette preferences are stored locally in sandboxed application storage (Room SQLite, internal files, and SharedPreferences).</li>
+          <li><strong>Dynamic Screen Privacy (<code>FLAG_SECURE</code>):</strong> For non-paying users, the Application enforces Android <code>FLAG_SECURE</code> across its window and dialogs so OS screenshots, screen recordings, and Recents thumbnails are blocked until a paid purchase is made; once any paid purchase is active, <code>FLAG_SECURE</code> is lifted. We never record or transmit your screen.</li>
+          <li><strong>BYOK API Key Security:</strong> If you use Bring-Your-Own-Key (BYOK) mode, your personal Gemini API key is stored exclusively in private on-device storage and is never uploaded to our servers.</li>
+        </ul>
+      </section>
+
+      <section id="cloud-sync">
+        <h2>3. Optional Google Sign-In &amp; Firebase Cloud Sync</h2>
+        <p>If you choose to sign in via Cloud Sync, Project Graffiti uses Android Credential Manager (Google Sign-In) and <strong>Firebase Authentication</strong> (Firebase Auth) to verify your account and <strong>Cloud Firestore</strong> to back up and sync saved Blackbook creations (<code>users/{uid}/creations</code>). When signed in, Firebase Auth processes your User ID (UID), Google display name, and email address solely to authenticate and display your session, while Firestore Security Rules restrict access strictly to your authenticated UID (<code>request.auth.uid == userId</code>). You may use the Application locally without signing in.</p>
+      </section>
+
+      <section id="ai-processing">
+        <h2>4. Google Gemini AI &amp; Android AppFunctions</h2>
+        <p>When paid users invoke Gemini AI Graffiti Designer, AI Tag suggestions, or Custom AI Character Sticker generation (using paid credits or BYOK), your text prompt and character description are transmitted securely over HTTPS to Google's Gemini API / Firebase AI Logic endpoints. Do not enter sensitive personal information in prompts. On Android 16 (API 36+), Android AppFunctions exposes studio and Blackbook actions locally to the OS/assistant without external sharing unless you invoke AI generation.</p>
+      </section>
+
+      <section id="ai-reporting">
+        <h2>5. AI Misconduct Reporting Data Processing</h2>
+        <p>When you tap <strong>"Report AI"</strong> or <strong>"Report"</strong> on an AI generator surface (Gemini AI Designer card or Custom AI Character Sticker generator) and submit the in-app report dialog, Project Graffiti transmits the selected misconduct category, your optional explanation (max 500 characters), a truncated context prompt excerpt (max 200 characters, with any API keys automatically redacted), AI surface and model metadata, app version, and your Firebase Auth UID if signed in (or <code>"anonymous"</code> if not signed in) to Cloud Firestore (<code>ai_misconduct_reports</code>). Reports are write-only from the client for safety moderation and cannot be read, altered, or deleted by other users.</p>
+      </section>
+
+      <section id="ads-billing">
+        <h2>6. Advertising (AdMob, App Open &amp; AD_ID) &amp; In-App Purchases</h2>
+        <ul>
+          <li><strong>Google AdMob &amp; Advertising ID:</strong> Free-tier users on Google Play devices may see a Google AdMob App Open ad (at most once per launch) and may access optional Rewarded Video Ads (+1 AI trial credit, up to 1/day, where enabled). Project Graffiti declares <code>com.google.android.gms.permission.AD_ID</code> so Google Mobile Ads SDK can process your Android Advertising ID, IP address, and device/ad diagnostics for ad delivery, frequency capping, and fraud prevention. Authorized seller verification is published at <a href="https://project-graffiti-c3b6d.web.app/app-ads.txt">https://project-graffiti-c3b6d.web.app/app-ads.txt</a> (<code>pub-4285355284769713</code>). Any paid subscription, lifetime pass, or AI Spray Can refill pack removes all ads.</li>
+          <li><strong>Google Play Billing &amp; RevenueCat SDK:</strong> All 5 active SKUs (<code>annual_street_king_499</code>, <code>annual_all_city_legend_999</code>, <code>lifetime_all_city_legend_2199</code>, <code>credits_refill_15_299</code>, <code>credits_refill_45_699</code>) and legacy restorations are processed by Google Play Billing and RevenueCat using purchase tokens and app-scoped user IDs; we never see or store payment card details.</li>
+        </ul>
+      </section>
+
+      <section id="platform-sdks">
+        <h2>7. App Check, In-App Review, Play Engage &amp; Storage Permissions</h2>
+        <ul>
+          <li><strong>Firebase App Check (Play Integrity):</strong> Verifies app and device integrity to protect backend, AI, and reporting endpoints.</li>
+          <li><strong>Google Play In-App Review &amp; Play Engage SDK:</strong> Used respectively to present an optional native Play rating prompt locally and publish featured/recommended/continuation studio clusters (<code>graffiti://</code>) via WorkManager.</li>
+          <li><strong>Export &amp; MediaStore Access:</strong> Saved PNG/JPEG renders, Clear Sticker (<code>CLEAR_VINYL</code>) transparent PNGs, and printable PDFs are written to Pictures or Downloads or shared via FileProvider only when a paid user taps to export.</li>
+        </ul>
+      </section>
+
+      <section id="deletion">
+        <h2>8. Data &amp; Account Deletion</h2>
+        <p>You have full control over your local and cloud data and may delete your Project Graffiti cloud account and synced artwork at any time:</p>
+        <div class="callout">
+          <ol>
+            <li><strong>In-App Instant Deletion:</strong> Signed-in users can open Cloud Sync and tap <strong>"Delete Cloud Data &amp; Account"</strong> to permanently delete all synced Firestore creations under <code>users/{uid}/creations</code> and delete their Firebase Auth account while keeping local artwork on this device.</li>
+            <li><strong>Web / Email Deletion Request:</strong> Email <a href="mailto:diamondedgemetals@gmail.com?subject=Project%20Graffiti%20Account%20%26%20Data%20Deletion%20Request">diamondedgemetals@gmail.com</a> or follow <a href="https://project-graffiti-c3b6d.web.app/privacy.html#deletion">https://project-graffiti-c3b6d.web.app/privacy.html#deletion</a> to request permanent cloud account and data deletion within <strong>7 days</strong> (30 days maximum).</li>
+            <li><strong>Local Data:</strong> Delete Blackbook entries in-app, clear app storage in Android Settings, or uninstall.</li>
+          </ol>
+          <p><strong>Retention Exception:</strong> Google Play Billing and RevenueCat retain anonymized purchase/transaction records as required for subscription restoration, fraud prevention, and tax/legal compliance.</p>
+        </div>
+      </section>
+
+      <section id="coppa">
+        <h2>9. Children's Privacy (COPPA)</h2>
+        <p>Project Graffiti complies with the Children's Online Privacy Protection Act (COPPA). We do not knowingly collect personal information from children under 13 years of age. If you believe a child under 13 has provided personal data through optional Cloud Sync or reporting, email <a href="mailto:diamondedgemetals@gmail.com">diamondedgemetals@gmail.com</a> for immediate deletion.</p>
+      </section>
+
+      <section id="contact">
+        <h2>10. Contacting Us</h2>
+        <p>If you have questions or concerns about this Privacy Policy, please email <a href="mailto:diamondedgemetals@gmail.com">diamondedgemetals@gmail.com</a> or visit <a href="https://project-graffiti-c3b6d.web.app/privacy.html">https://project-graffiti-c3b6d.web.app/privacy.html</a>.</p>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

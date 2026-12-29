@@ -53,8 +53,8 @@ class RenderBackendClientTest {
         assertEquals("https://project-graffiti-api-qolg.onrender.com", BuildConfig.RENDER_API_BASE_URL)
         assertEquals("https://project-graffiti-api-qolg.onrender.com", RenderBackendClient.resolveBaseUrl())
         assertTrue(RenderBackendClient.isConfigured())
-        assertEquals(10947, BuildConfig.VERSION_CODE)
-        assertEquals("3.18.22", BuildConfig.VERSION_NAME)
+        assertEquals(10948, BuildConfig.VERSION_CODE)
+        assertEquals("3.18.23", BuildConfig.VERSION_NAME)
         assertEquals("/api/verify-play-purchase", RenderBackendClient.resolveEndpointPath("verifyPlayPurchase"))
         assertEquals("/api/record-rewarded-ad-token", RenderBackendClient.resolveEndpointPath("recordRewardedAdToken"))
         assertEquals("/api/consume-spray-can-token", RenderBackendClient.resolveEndpointPath("consumeSprayCanToken"))
@@ -237,5 +237,128 @@ class RenderBackendClientTest {
         assertEquals(409, err!!.statusCode)
         assertEquals("failed-precondition", err.errorCode)
         assertTrue(err.message!!.contains("INSUFFICIENT_CREDITS"))
+    }
+
+    @Test
+    fun aiEndpointsResolveAndRouteWithTokenRefresh() = runBlocking {
+        assertEquals("/api/ai/sticker", RenderBackendClient.resolveEndpointPath("aiSticker"))
+        assertEquals("/api/ai/graffiti-art", RenderBackendClient.resolveEndpointPath("aiGraffitiArt"))
+        assertEquals("/api/ai/design", RenderBackendClient.resolveEndpointPath("aiDesign"))
+        assertEquals("/api/ai/tags", RenderBackendClient.resolveEndpointPath("aiTags"))
+        assertTrue(RenderBackendClient.isAiRoute("aiSticker"))
+        assertTrue(RenderBackendClient.isAiRoute("aiGraffitiArt"))
+        assertTrue(RenderBackendClient.isAiRoute("aiDesign"))
+        assertTrue(RenderBackendClient.isAiRoute("aiTags"))
+        assertFalse(RenderBackendClient.isAiRoute("verifyPlayPurchase"))
+        assertFalse(RenderBackendClient.isAiRoute("recordRewardedAdToken"))
+        assertFalse(RenderBackendClient.isAiRoute("consumeSprayCanToken"))
+
+        val stickerAuthHeaders = CopyOnWriteArrayList<String>()
+        val stickerAttempts = AtomicInteger(0)
+        var capturedStickerPayload: JSONObject? = null
+        server.createContext("/api/ai/sticker") { exchange ->
+            stickerAuthHeaders += exchange.requestHeaders.getFirst("Authorization").orEmpty()
+            val reqText = exchange.requestBody.bufferedReader(Charsets.UTF_8).readText()
+            capturedStickerPayload = JSONObject(reqText)
+            val attempt = stickerAttempts.incrementAndGet()
+            if (attempt == 1) {
+                val errBody = """{"ok":false,"code":"http-401","error":"Expired token"}"""
+                    .toByteArray(Charsets.UTF_8)
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(401, errBody.size.toLong())
+                exchange.responseBody.use { it.write(errBody) }
+            } else {
+                val okBody = """{"ok":true,"model":"gemini-3.1-flash-image","mimeType":"image/png","imageBase64":"AAAA"}"""
+                    .toByteArray(Charsets.UTF_8)
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, okBody.size.toLong())
+                exchange.responseBody.use { it.write(okBody) }
+            }
+        }
+
+        var capturedDesignPayload: JSONObject? = null
+        server.createContext("/api/ai/design") { exchange ->
+            val reqText = exchange.requestBody.bufferedReader(Charsets.UTF_8).readText()
+            capturedDesignPayload = JSONObject(reqText)
+            val okBody = """{"ok":true,"model":"gemini-3.5-flash-lite","text":"{\"tagText\":\"WILD\"}"}"""
+                .toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, okBody.size.toLong())
+            exchange.responseBody.use { it.write(okBody) }
+        }
+
+        server.createContext("/api/ai/tags") { exchange ->
+            val okBody = """{"ok":true,"model":"gemini-3.5-flash-lite","text":"[\"AERO\",\"CYBER\"]"}"""
+                .toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, okBody.size.toLong())
+            exchange.responseBody.use { it.write(okBody) }
+        }
+
+        RenderBackendClient.idTokenProviderOverrideForTest = { forceRefresh ->
+            if (forceRefresh) "fresh-ai-jwt" else "stale-ai-jwt"
+        }
+
+        val stickerRes = RenderBackendClient.call(
+            "aiSticker",
+            mapOf("prompt" to "Spray can mascot", "aspectRatio" to "1:1")
+        ).getOrThrow()
+        assertEquals(listOf("Bearer stale-ai-jwt", "Bearer fresh-ai-jwt"), stickerAuthHeaders)
+        assertEquals("Spray can mascot", capturedStickerPayload?.getString("prompt"))
+        assertEquals("AAAA", stickerRes?.get("imageBase64"))
+
+        val designRes = RenderBackendClient.call(
+            "aiDesign",
+            mapOf("prompt" to "Neon subway burner", "model" to "gemini-3.5-flash-lite")
+        ).getOrThrow()
+        assertEquals("Neon subway burner", capturedDesignPayload?.getString("prompt"))
+        assertEquals("""{"tagText":"WILD"}""", designRes?.get("text"))
+
+        val tagsRes = RenderBackendClient.call(
+            "aiTags",
+            mapOf("prompt" to "Cyber tags")
+        ).getOrThrow()
+        assertEquals("""["AERO","CYBER"]""", tagsRes?.get("text"))
+    }
+
+    @Test
+    fun aiEndpointsPropagate422SafetyAnd503ConfigErrorsAndNonAiRequiresSignedInUser() = runBlocking {
+        server.createContext("/api/ai/design") { exchange ->
+            val errBody = """{"ok":false,"code":"SAFETY","error":"Prompt blocked by AI safety filter (SAFETY)."}"""
+                .toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(422, errBody.size.toLong())
+            exchange.responseBody.use { it.write(errBody) }
+        }
+        server.createContext("/api/ai/tags") { exchange ->
+            val errBody = """{"ok":false,"code":"AI_NOT_CONFIGURED","error":"Server GEMINI_API_KEY is not configured."}"""
+                .toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(503, errBody.size.toLong())
+            exchange.responseBody.use { it.write(errBody) }
+        }
+
+        RenderBackendClient.idTokenProviderOverrideForTest = { "valid-jwt" }
+
+        val designErr = RenderBackendClient.call("aiDesign", mapOf("prompt" to "unsafe"))
+            .exceptionOrNull() as? RenderApiException
+        assertNotNull(designErr)
+        assertEquals(422, designErr!!.statusCode)
+        assertEquals("SAFETY", designErr.errorCode)
+
+        val tagsErr = RenderBackendClient.call("aiTags", mapOf("prompt" to "street"))
+            .exceptionOrNull() as? RenderApiException
+        assertNotNull(tagsErr)
+        assertEquals(503, tagsErr!!.statusCode)
+        assertEquals("AI_NOT_CONFIGURED", tagsErr.errorCode)
+
+        // Non-AI route MUST reject when unauthenticated (never uses ephemeral anonymous auth)
+        RenderBackendClient.idTokenProviderOverrideForTest = null
+        val nonAiRes = RenderBackendClient.call(
+            "verifyPlayPurchase",
+            mapOf("skuId" to PlayStoreSkus.ANNUAL_STREET_KING.skuId, "purchaseToken" to "tok")
+        )
+        assertTrue(nonAiRes.isFailure)
+        assertTrue(nonAiRes.exceptionOrNull() is IllegalStateException)
     }
 }

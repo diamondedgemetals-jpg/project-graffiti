@@ -3,6 +3,8 @@ package com.example.data
 import android.util.Log
 import com.example.BuildConfig
 import com.example.auth.AuthManager
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
@@ -35,19 +37,32 @@ class RenderApiException(
  */
 object RenderBackendClient {
     private const val TAG = "RenderBackendClient"
+    private const val EPHEMERAL_APP_NAME = "graffiti_ephemeral_auth"
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    private val ephemeralAppLock = Any()
+
+    private val AI_ROUTES: Set<String> = setOf(
+        "aiSticker",
+        "aiGraffitiArt",
+        "aiDesign",
+        "aiTags"
+    )
 
     private val ROUTE_MAP: Map<String, String> = mapOf(
         "verifyPlayPurchase" to "/api/verify-play-purchase",
         "recordRewardedAdToken" to "/api/record-rewarded-ad-token",
-        "consumeSprayCanToken" to "/api/consume-spray-can-token"
+        "consumeSprayCanToken" to "/api/consume-spray-can-token",
+        "aiSticker" to "/api/ai/sticker",
+        "aiGraffitiArt" to "/api/ai/graffiti-art",
+        "aiDesign" to "/api/ai/design",
+        "aiTags" to "/api/ai/tags"
     )
 
     private val defaultHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            // Generous timeouts to absorb Render free-tier cold starts.
+            // Generous timeouts to absorb Render free-tier cold starts and 4K Gemini image generation.
             .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
+            .readTimeout(70, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .build()
     }
@@ -68,17 +83,56 @@ object RenderBackendClient {
 
     fun resolveEndpointPath(functionName: String): String? = ROUTE_MAP[functionName]
 
+    internal fun isAiRoute(functionName: String): Boolean = functionName in AI_ROUTES
+
     fun isConfigured(): Boolean = resolveBaseUrl().isNotBlank()
 
     private fun client(): OkHttpClient = httpClientOverrideForTest ?: defaultHttpClient
 
-    private suspend fun fetchFirebaseIdToken(forceRefresh: Boolean): String? {
+    private fun getOrCreateEphemeralAuthApp(): FirebaseApp? {
+        val defaultApp = runCatching { FirebaseApp.getInstance() }.getOrNull() ?: return null
+        val appContext = defaultApp.applicationContext
+        return synchronized(ephemeralAppLock) {
+            runCatching {
+                FirebaseApp.getApps(appContext).firstOrNull { it.name == EPHEMERAL_APP_NAME }
+                    ?: FirebaseApp.initializeApp(appContext, defaultApp.options, EPHEMERAL_APP_NAME)
+            }.onFailure {
+                Log.w(TAG, "Failed to initialize ephemeral FirebaseApp '$EPHEMERAL_APP_NAME': ${it.message}")
+            }.getOrNull()
+        }
+    }
+
+    private suspend fun fetchEphemeralAiIdToken(forceRefresh: Boolean): String? {
+        val ephemeralApp = getOrCreateEphemeralAuthApp() ?: return null
+        return try {
+            val ephemeralAuth = FirebaseAuth.getInstance(ephemeralApp)
+            val user = ephemeralAuth.currentUser ?: ephemeralAuth.signInAnonymously().await().user
+            user?.getIdToken(forceRefresh)?.await()?.token?.takeIf { it.isNotBlank() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to retrieve ephemeral AI Firebase ID token (forceRefresh=$forceRefresh): ${t.message}")
+            null
+        }
+    }
+
+    private suspend fun fetchFirebaseIdToken(functionName: String, forceRefresh: Boolean): String? {
         idTokenProviderOverrideForTest?.let { return it(forceRefresh) }
-        val user = AuthManager.currentUser ?: return null
-        return runCatching { user.getIdToken(forceRefresh).await()?.token }
-            .onFailure { Log.w(TAG, "Failed to retrieve Firebase ID token (forceRefresh=$forceRefresh): ${it.message}") }
-            .getOrNull()
-            ?.takeIf { it.isNotBlank() }
+        val user = AuthManager.currentUser
+        if (user != null) {
+            return try {
+                user.getIdToken(forceRefresh).await()?.token?.takeIf { it.isNotBlank() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to retrieve Firebase ID token (forceRefresh=$forceRefresh): ${t.message}")
+                null
+            }
+        }
+        if (functionName !in AI_ROUTES) {
+            return null
+        }
+        return fetchEphemeralAiIdToken(forceRefresh)
     }
 
     suspend fun checkHealth(): Result<RenderHealthStatus> = withContext(Dispatchers.IO) {
@@ -127,7 +181,7 @@ object RenderBackendClient {
         val path = resolveEndpointPath(functionName)
             ?: return@withContext Result.failure(IllegalArgumentException("Unknown Render API endpoint '$functionName'"))
 
-        val initialToken = fetchFirebaseIdToken(forceRefresh = false)
+        val initialToken = fetchFirebaseIdToken(functionName = functionName, forceRefresh = false)
             ?: return@withContext Result.failure(IllegalStateException("User must be signed in to call '$functionName'"))
 
         val firstAttempt = executePost("$baseUrl$path", initialToken, payload)
@@ -135,7 +189,7 @@ object RenderBackendClient {
 
         val err = firstAttempt.exceptionOrNull()
         if (err is RenderApiException && err.statusCode == 401) {
-            val refreshedToken = fetchFirebaseIdToken(forceRefresh = true)
+            val refreshedToken = fetchFirebaseIdToken(functionName = functionName, forceRefresh = true)
             if (!refreshedToken.isNullOrBlank() && refreshedToken != initialToken) {
                 return@withContext executePost("$baseUrl$path", refreshedToken, payload)
             }

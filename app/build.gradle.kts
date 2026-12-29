@@ -23,9 +23,9 @@ android {
     applicationId = "com.aistudio.graffiti.qpmkrz"
     minSdk = 24
     targetSdk = 36
-    // Must stay monotonically above the last uploaded Play Store build (10946 / 3.18.21).
-    versionCode = 10947
-    versionName = "3.18.22"
+    // Must stay monotonically above the last uploaded Play Store build (10947 / 3.18.22).
+    versionCode = 10948
+    versionName = "3.18.23"
 
     val renderApiBaseUrl = (System.getenv("RENDER_API_BASE_URL")
       ?: keystoreProps.getProperty("renderApiBaseUrl")
@@ -36,6 +36,7 @@ android {
       ?: "ca-app-pub-4285355284769713~5204371892"
     manifestPlaceholders["admobAppId"] = admobAppId
     buildConfigField("String", "ADMOB_APP_ID", "\"$admobAppId\"")
+    buildConfigField("String", "GEMINI_API_KEY", "\"\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -114,6 +115,7 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("GEMINI_API_KEY")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

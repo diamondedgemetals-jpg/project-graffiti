@@ -2,12 +2,15 @@ package com.example.ai
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.RenderBackendClient
 import com.example.model.GraffitiConfig
 import com.example.model.MascotPosition
 import com.example.model.WallType
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
+import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,6 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.net.InetSocketAddress
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -24,6 +28,8 @@ class GeminiGraffitiServiceTest {
 
     @After
     fun restoreFirebase() {
+        RenderBackendClient.resetForTest()
+        GeminiGraffitiService.lastCallWasRealAi = false
         val context = ApplicationProvider.getApplicationContext<Context>()
         if (FirebaseApp.getApps(context).isEmpty()) {
             val options = FirebaseOptions.Builder()
@@ -38,7 +44,7 @@ class GeminiGraffitiServiceTest {
     @Test
     fun testModelConstants() {
         assertEquals("gemini-3.5-flash-lite", GeminiGraffitiService.MODEL)
-        assertEquals("gemini-2.5-flash", GeminiGraffitiService.MODEL_FALLBACK)
+        assertEquals("gemini-3.5-flash", GeminiGraffitiService.MODEL_FALLBACK)
     }
 
     @Test
@@ -166,5 +172,81 @@ class GeminiGraffitiServiceTest {
         assertTrue(cfg.fillColorIndex in com.example.model.GraffitiPalettes.FILLS.indices)
         assertTrue(cfg.gradientColorIndex in com.example.model.GraffitiPalettes.FILLS.indices)
         assertTrue(cfg.outlineColorIndex in com.example.model.GraffitiPalettes.OUTLINES.indices)
+    }
+
+    @Test
+    fun generateCustomGraffiti_andSuggestTags_fallBackToRenderBackendAndPreserveSafetyErrors() = runBlocking {
+        FirebaseApp.clearInstancesForTest()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        try {
+            var designCallCount = 0
+            server.createContext("/api/ai/design") { exchange ->
+                designCallCount++
+                if (designCallCount == 1) {
+                    val designText = JSONObject().apply {
+                        put("tagText", "RENDER")
+                        put("styleTitle", "Render Subway Burner")
+                        put("description", "Chrome burner")
+                        put("artistAdvice", "Use fat cap")
+                        put("fontStyle", "DON_GRAFFITI")
+                        put("fillColorIndex", 1)
+                        put("isGradient", true)
+                        put("gradientColorIndex", 2)
+                        put("outlineColorIndex", 0)
+                        put("wallType", "SUBWAY_CAR")
+                        put("mascot", "SPRAY_CAN")
+                        put("mascotPosition", "RIGHT")
+                    }.toString()
+                    val body = JSONObject().apply {
+                        put("ok", true)
+                        put("model", "gemini-3.5-flash-lite")
+                        put("text", designText)
+                    }.toString().toByteArray(Charsets.UTF_8)
+                    exchange.responseHeaders.add("Content-Type", "application/json")
+                    exchange.sendResponseHeaders(200, body.size.toLong())
+                    exchange.responseBody.use { it.write(body) }
+                } else {
+                    val body = """{"ok":false,"code":"SAFETY","error":"Prompt blocked by AI safety filter (SAFETY)."}"""
+                        .toByteArray(Charsets.UTF_8)
+                    exchange.responseHeaders.add("Content-Type", "application/json")
+                    exchange.sendResponseHeaders(422, body.size.toLong())
+                    exchange.responseBody.use { it.write(body) }
+                }
+            }
+            server.createContext("/api/ai/tags") { exchange ->
+                val body = JSONObject().apply {
+                    put("ok", true)
+                    put("model", "gemini-3.5-flash-lite")
+                    put("text", """["CYBER","METRO","FLUX"]""")
+                }.toString().toByteArray(Charsets.UTF_8)
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+            server.start()
+            RenderBackendClient.baseUrlOverrideForTest = "http://127.0.0.1:${server.address.port}"
+            RenderBackendClient.idTokenProviderOverrideForTest = { "ephemeral-jwt" }
+
+            val designRes = GeminiGraffitiService.generateCustomGraffiti("Subway chrome burner", GraffitiConfig())
+            assertTrue("Expected Render design fallback success, got: ${designRes.exceptionOrNull()}", designRes.isSuccess)
+            assertEquals("RENDER", designRes.getOrThrow().tagText)
+            assertEquals(WallType.SUBWAY_CAR, designRes.getOrThrow().wallType)
+            assertTrue(GeminiGraffitiService.lastCallWasRealAi)
+
+            GeminiGraffitiService.lastCallWasRealAi = false
+            val tagsRes = GeminiGraffitiService.suggestGraffitiTags("Cyberpunk")
+            assertTrue("Expected Render tags fallback success, got: ${tagsRes.exceptionOrNull()}", tagsRes.isSuccess)
+            assertEquals(listOf("CYBER", "METRO", "FLUX"), tagsRes.getOrThrow())
+            assertTrue(GeminiGraffitiService.lastCallWasRealAi)
+
+            val blockedRes = GeminiGraffitiService.generateCustomGraffiti("blocked prompt", GraffitiConfig())
+            assertTrue(blockedRes.isFailure)
+            val blockedEx = blockedRes.exceptionOrNull() as? AiServiceException
+            assertEquals("SAFETY", blockedEx?.errorCode)
+            assertEquals(AI_SAFETY_BLOCKED_MESSAGE, blockedEx?.message)
+            assertFalse(GeminiGraffitiService.lastCallWasRealAi)
+        } finally {
+            server.stop(0)
+        }
     }
 }

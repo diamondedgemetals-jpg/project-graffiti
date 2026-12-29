@@ -2,6 +2,8 @@ package com.example.ai
 
 import android.util.Log
 import com.example.BuildConfig
+import com.example.data.RenderApiException
+import com.example.data.RenderBackendClient
 import com.example.model.GraffitiConfig
 import com.example.model.GraffitiFontStyle
 import com.example.model.GraffitiPalettes
@@ -17,7 +19,9 @@ import com.google.firebase.ai.type.ResponseStoppedException
 import com.google.firebase.ai.type.generationConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -73,9 +77,11 @@ data class GeminiGraffitiDesign(
 object GeminiGraffitiService {
     private const val TAG = "GeminiGraffitiService"
     const val MODEL = "gemini-3.5-flash-lite"
-    const val MODEL_FALLBACK = "gemini-2.5-flash"
-    private val MODEL_CHAIN = listOf(MODEL, MODEL_FALLBACK)
+    const val MODEL_FALLBACK = "gemini-3.5-flash"
+    const val MODEL_LITE_FALLBACK = "gemini-3.1-flash-lite"
+    private val MODEL_CHAIN = listOf(MODEL, MODEL_FALLBACK, MODEL_LITE_FALLBACK)
     private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+    private const val RENDER_BACKEND_TIMEOUT_MS = 70_000L
 
     private const val GRAFFITI_SYSTEM_INSTRUCTION =
         "You are an expert NYC and European wildstyle graffiti writer, lettering architect, and mural colorist. " +
@@ -200,6 +206,8 @@ object GeminiGraffitiService {
         }
 
         if (!isFirebaseAvailable()) {
+            val serverFallback = executeDesignViaRenderBackend(fullPrompt)
+            if (serverFallback != null) return@withContext serverFallback
             Log.e(TAG, "AI failure [code=FIREBASE_UNAVAILABLE]: FirebaseApp is not initialized")
             return@withContext Result.failure(AiServiceException("FIREBASE_UNAVAILABLE", AI_UNAVAILABLE_MESSAGE))
         }
@@ -238,9 +246,15 @@ object GeminiGraffitiService {
             lastFailure = attempt
             val errorCode = (attempt.exceptionOrNull() as? AiServiceException)?.errorCode ?: "UNKNOWN"
             if (!GeminiAiSupport.isRetryableModelError(errorCode) || idx == MODEL_CHAIN.lastIndex) {
+                if (!GeminiAiSupport.isSafetyBlockErrorCode(errorCode)) {
+                    val serverFallback = executeDesignViaRenderBackend(fullPrompt)
+                    if (serverFallback != null) return@withContext serverFallback
+                }
                 return@withContext attempt
             }
         }
+        val serverFallback = executeDesignViaRenderBackend(fullPrompt)
+        if (serverFallback != null) return@withContext serverFallback
         return@withContext lastFailure ?: Result.failure(AiServiceException("AI_UNAVAILABLE", AI_UNAVAILABLE_MESSAGE))
     }
 
@@ -272,6 +286,8 @@ object GeminiGraffitiService {
         }
 
         if (!isFirebaseAvailable()) {
+            val serverFallback = executeTagsViaRenderBackend(prompt)
+            if (serverFallback != null) return@withContext serverFallback
             Log.e(TAG, "AI failure [code=FIREBASE_UNAVAILABLE]: FirebaseApp is not initialized")
             return@withContext Result.failure(AiServiceException("FIREBASE_UNAVAILABLE", AI_UNAVAILABLE_MESSAGE))
         }
@@ -310,10 +326,110 @@ object GeminiGraffitiService {
             lastFailure = attempt
             val errorCode = (attempt.exceptionOrNull() as? AiServiceException)?.errorCode ?: "UNKNOWN"
             if (!GeminiAiSupport.isRetryableModelError(errorCode) || idx == MODEL_CHAIN.lastIndex) {
+                if (!GeminiAiSupport.isSafetyBlockErrorCode(errorCode)) {
+                    val serverFallback = executeTagsViaRenderBackend(prompt)
+                    if (serverFallback != null) return@withContext serverFallback
+                }
                 return@withContext attempt
             }
         }
+        val serverFallback = executeTagsViaRenderBackend(prompt)
+        if (serverFallback != null) return@withContext serverFallback
         return@withContext lastFailure ?: Result.failure(AiServiceException("AI_UNAVAILABLE", AI_UNAVAILABLE_MESSAGE))
+    }
+
+    private suspend fun executeDesignViaRenderBackend(fullPrompt: String): Result<GeminiGraffitiDesign>? {
+        if (!RenderBackendClient.isConfigured()) return null
+        return try {
+            withTimeout(RENDER_BACKEND_TIMEOUT_MS) {
+                val res = RenderBackendClient.call(
+                    functionName = "aiDesign",
+                    payload = mapOf(
+                        "prompt" to fullPrompt,
+                        "systemInstruction" to GRAFFITI_SYSTEM_INSTRUCTION,
+                        "model" to MODEL,
+                        "temperature" to 0.7
+                    )
+                )
+                val err = res.exceptionOrNull()
+                if (err != null) {
+                    if (err is RenderApiException) {
+                        Log.e(TAG, "Render AI design failure [status=${err.statusCode}, code=${err.errorCode}]: ${err.message}", err)
+                        return@withTimeout Result.failure(
+                            AiServiceException(
+                                err.errorCode,
+                                GeminiAiSupport.userFacingMessageForErrorCode(err.errorCode),
+                                err
+                            )
+                        )
+                    }
+                    Log.w(TAG, "Render AI design fallback unavailable: ${err.message}")
+                    return@withTimeout null
+                }
+                val data = res.getOrNull() ?: return@withTimeout null
+                val text = data["text"] as? String
+                val parsed = if (!text.isNullOrBlank()) parseDesignObjectJson(text) else null
+                if (parsed != null) {
+                    lastCallWasRealAi = true
+                    Result.success(parsed)
+                } else {
+                    Log.e(TAG, "AI failure [code=INVALID_JSON_RESPONSE]: blank or unparseable Render AI design JSON")
+                    Result.failure(AiServiceException("INVALID_JSON_RESPONSE", AI_UNAVAILABLE_MESSAGE))
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "AI failure [code=TIMEOUT]: Render AI design fallback timed out", e)
+            Result.failure(AiServiceException("TIMEOUT", AI_UNAVAILABLE_MESSAGE, e))
+        } catch (e: CancellationException) {
+            throw e
+        }
+    }
+
+    private suspend fun executeTagsViaRenderBackend(prompt: String): Result<List<String>>? {
+        if (!RenderBackendClient.isConfigured()) return null
+        return try {
+            withTimeout(RENDER_BACKEND_TIMEOUT_MS) {
+                val res = RenderBackendClient.call(
+                    functionName = "aiTags",
+                    payload = mapOf(
+                        "prompt" to prompt,
+                        "systemInstruction" to GRAFFITI_SYSTEM_INSTRUCTION,
+                        "model" to MODEL,
+                        "temperature" to 0.8
+                    )
+                )
+                val err = res.exceptionOrNull()
+                if (err != null) {
+                    if (err is RenderApiException) {
+                        Log.e(TAG, "Render AI tags failure [status=${err.statusCode}, code=${err.errorCode}]: ${err.message}", err)
+                        return@withTimeout Result.failure(
+                            AiServiceException(
+                                err.errorCode,
+                                GeminiAiSupport.userFacingMessageForErrorCode(err.errorCode),
+                                err
+                            )
+                        )
+                    }
+                    Log.w(TAG, "Render AI tags fallback unavailable: ${err.message}")
+                    return@withTimeout null
+                }
+                val data = res.getOrNull() ?: return@withTimeout null
+                val text = data["text"] as? String
+                val parsed = if (!text.isNullOrBlank()) parseTagsArrayJson(text) else null
+                if (!parsed.isNullOrEmpty()) {
+                    lastCallWasRealAi = true
+                    Result.success(parsed)
+                } else {
+                    Log.e(TAG, "AI failure [code=INVALID_JSON_RESPONSE]: blank or unparseable Render AI tags JSON")
+                    Result.failure(AiServiceException("INVALID_JSON_RESPONSE", AI_UNAVAILABLE_MESSAGE))
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "AI failure [code=TIMEOUT]: Render AI tags fallback timed out", e)
+            Result.failure(AiServiceException("TIMEOUT", AI_UNAVAILABLE_MESSAGE, e))
+        } catch (e: CancellationException) {
+            throw e
+        }
     }
 
     private fun executeDesignViaRest(fullPrompt: String, apiKey: String): Result<GeminiGraffitiDesign> {

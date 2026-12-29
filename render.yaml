@@ -23,3 +23,5 @@ services:
         value: graffiti-cloud-events-dlq
       - key: PUBSUB_PUSH_TOKEN
         sync: false
+      - key: GEMINI_API_KEY
+        sync: false

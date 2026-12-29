@@ -6,6 +6,8 @@ import android.graphics.Color as AndroidColor
 import android.util.Base64
 import android.util.Log
 import com.example.BuildConfig
+import com.example.data.RenderApiException
+import com.example.data.RenderBackendClient
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -49,12 +51,18 @@ object GeminiCharacterStickerService {
 
     private const val REST_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
     private const val PER_MODEL_ATTEMPT_TIMEOUT_MS = 30_000L
+    private const val RENDER_BACKEND_TIMEOUT_MS = 70_000L
 
     private const val STICKER_SYSTEM_INSTRUCTION =
         "You are an expert 2D cartoon graffiti character illustrator creating die-cut vinyl stickers. " +
             "Always output a single bold cel-shaded character with a continuous closed thick black ink outer outline, " +
             "generous empty margin on all four sides, isolated on a completely flat uniform pure #00FF00 chroma-green background " +
             "with zero wall texture, zero scenery, zero floor shadow, zero drop shadow, and zero text."
+
+    private const val GRAFFITI_KING_4K_SYSTEM_INSTRUCTION =
+        "You are Gemini Graffiti King AI, an elite NYC and European wildstyle street-art muralist. " +
+            "Generate razor-sharp 4K aerosol graffiti artwork with interlocking wildstyle lettering, bold chrome and neon fills, " +
+            "heavy black 3D drop blocks, crisp white highlights, realistic spray mist, paint drips, and authentic urban wall texture."
 
     // Flag indicating whether the last generation returned a real AI bitmap
     @Volatile
@@ -167,8 +175,33 @@ object GeminiCharacterStickerService {
             }
         )
 
-        val rawBitmap = rawResult.getOrElse {
-            return@withContext Result.failure(it)
+        val rawBitmap = rawResult.getOrElse { firstErr ->
+            val errCode = (firstErr as? AiServiceException)?.errorCode ?: "UNKNOWN"
+            if (explicitKey.isNullOrBlank() && !GeminiAiSupport.isSafetyBlockErrorCode(errCode)) {
+                val serverResult = executeImageViaRenderBackend(
+                    functionName = "aiSticker",
+                    promptText = stickerPrompt,
+                    systemInstruction = STICKER_SYSTEM_INSTRUCTION,
+                    aspectRatio = "1:1",
+                    imageSize = null
+                )
+                if (serverResult != null) {
+                    val serverBmp = serverResult.getOrElse { serverErr ->
+                        return@withContext Result.failure(serverErr)
+                    }
+                    val knocked = try {
+                        knockoutSolidBackgroundToTransparent(serverBmp)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Background knockout failed, returning raw AI sticker: ${t.message}")
+                        serverBmp
+                    }
+                    lastGenerationWasRealAi = true
+                    return@withContext Result.success(knocked)
+                }
+            }
+            return@withContext Result.failure(firstErr)
         }
 
         val finalSticker = try {
@@ -182,6 +215,126 @@ object GeminiCharacterStickerService {
 
         lastGenerationWasRealAi = true
         return@withContext Result.success(finalSticker)
+    }
+
+    /**
+     * Generates a 4K Gemini Graffiti King AI street-art piece (`gemini-3.1-flash-image`, `imageSize = "4K"`).
+     * Uses BYOK REST when [customApiKey] is provided; otherwise tries Firebase AI Logic and falls back
+     * seamlessly to the authenticated Render server (`/api/ai/graffiti-art`) when Firebase AI Logic
+     * requires App Check enforcement (HTTP 403).
+     */
+    suspend fun generateGraffitiArt4k(
+        prompt: String,
+        aspectRatio: String = "16:9",
+        imageSize: String = "4K",
+        customApiKey: String? = null
+    ): Result<Bitmap> = withContext(Dispatchers.IO) {
+        lastGenerationWasRealAi = false
+        lastSuccessfulModel = null
+        val cleaned = prompt.trim(' ', '"', '\'', '\t', '\n', '\r')
+        if (cleaned.isBlank()) {
+            return@withContext Result.failure(AiServiceException("BLANK_INPUT", AI_UNAVAILABLE_MESSAGE))
+        }
+        val explicitKey = customApiKey?.trim()
+        if (!explicitKey.isNullOrBlank() && explicitKey.length < 20) {
+            return@withContext Result.failure(AiServiceException("INVALID_BYOK_KEY", AI_UNAVAILABLE_MESSAGE))
+        }
+        if (!explicitKey.isNullOrBlank()) {
+            for (modelName in FALLBACK_MODEL_CHAIN) {
+                val attempt = executeRestImageRequest(
+                    promptText = cleaned,
+                    apiKey = explicitKey,
+                    modelName = modelName,
+                    systemInstruction = GRAFFITI_KING_4K_SYSTEM_INSTRUCTION,
+                    aspectRatio = aspectRatio,
+                    imageSize = imageSize
+                )
+                if (attempt.isSuccess) {
+                    lastSuccessfulModel = modelName
+                    lastGenerationWasRealAi = true
+                    return@withContext attempt
+                }
+            }
+            return@withContext Result.failure(AiServiceException("AI_UNAVAILABLE", AI_UNAVAILABLE_MESSAGE))
+        }
+        val serverResult = executeImageViaRenderBackend(
+            functionName = "aiGraffitiArt",
+            promptText = cleaned,
+            systemInstruction = GRAFFITI_KING_4K_SYSTEM_INSTRUCTION,
+            aspectRatio = aspectRatio,
+            imageSize = imageSize
+        )
+        if (serverResult != null) {
+            if (serverResult.isSuccess) {
+                lastGenerationWasRealAi = true
+            }
+            return@withContext serverResult
+        }
+        Result.failure(AiServiceException("AI_UNAVAILABLE", AI_UNAVAILABLE_MESSAGE))
+    }
+
+    private suspend fun executeImageViaRenderBackend(
+        functionName: String,
+        promptText: String,
+        systemInstruction: String,
+        aspectRatio: String,
+        imageSize: String?
+    ): Result<Bitmap>? {
+        if (!RenderBackendClient.isConfigured()) return null
+        val payload = linkedMapOf<String, Any>(
+            "prompt" to promptText,
+            "systemInstruction" to systemInstruction,
+            "model" to MODEL_NAME,
+            "aspectRatio" to aspectRatio
+        )
+        if (!imageSize.isNullOrBlank()) {
+            payload["imageSize"] = imageSize
+        }
+        return try {
+            withTimeout(RENDER_BACKEND_TIMEOUT_MS) {
+                val res = RenderBackendClient.call(functionName, payload)
+                val err = res.exceptionOrNull()
+                if (err != null) {
+                    if (err is RenderApiException) {
+                        Log.e(
+                            TAG,
+                            "Render AI image failure [fn=$functionName, status=${err.statusCode}, code=${err.errorCode}]: ${err.message}",
+                            err
+                        )
+                        return@withTimeout Result.failure(
+                            AiServiceException(
+                                err.errorCode,
+                                GeminiAiSupport.userFacingMessageForErrorCode(err.errorCode),
+                                err
+                            )
+                        )
+                    }
+                    Log.w(TAG, "Render AI image fallback unavailable [fn=$functionName]: ${err.message}")
+                    return@withTimeout null
+                }
+                val data = res.getOrNull() ?: return@withTimeout null
+                val b64 = (data["imageBase64"] as? String)?.trim().orEmpty()
+                if (b64.isBlank()) {
+                    Log.e(TAG, "AI failure [fn=$functionName, code=NO_IMAGE_PART]: empty imageBase64 from Render backend")
+                    return@withTimeout Result.failure(AiServiceException("NO_IMAGE_PART", AI_UNAVAILABLE_MESSAGE))
+                }
+                val decoded = runCatching {
+                    val bytes = Base64.decode(b64, Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }.getOrNull()
+                if (decoded == null) {
+                    Log.e(TAG, "AI failure [fn=$functionName, code=NO_IMAGE_PART]: undecodable imageBase64 from Render backend")
+                    return@withTimeout Result.failure(AiServiceException("NO_IMAGE_PART", AI_UNAVAILABLE_MESSAGE))
+                }
+                lastSuccessfulModel = (data["model"] as? String)?.takeIf { it.isNotBlank() } ?: MODEL_NAME
+                Result.success(decoded)
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "AI failure [fn=$functionName, code=TIMEOUT]: Render backend request timed out", e)
+            Result.failure(AiServiceException("TIMEOUT", AI_UNAVAILABLE_MESSAGE, e))
+        } catch (e: CancellationException) {
+            throw e
+        }
     }
 
     private suspend fun executeWithModelFallback(
@@ -325,14 +478,17 @@ object GeminiCharacterStickerService {
     private fun executeRestImageRequest(
         promptText: String,
         apiKey: String,
-        modelName: String = MODEL_NAME
+        modelName: String = MODEL_NAME,
+        systemInstruction: String = STICKER_SYSTEM_INSTRUCTION,
+        aspectRatio: String = "1:1",
+        imageSize: String? = null
     ): Result<Bitmap> {
         return try {
             val requestJson = JSONObject().apply {
                 put("systemInstruction", JSONObject().apply {
                     put("parts", JSONArray().apply {
                         put(JSONObject().apply {
-                            put("text", STICKER_SYSTEM_INSTRUCTION)
+                            put("text", systemInstruction)
                         })
                     })
                 })
@@ -352,7 +508,10 @@ object GeminiCharacterStickerService {
                         put("IMAGE")
                     })
                     put("imageConfig", JSONObject().apply {
-                        put("aspectRatio", "1:1")
+                        put("aspectRatio", aspectRatio)
+                        if (!imageSize.isNullOrBlank()) {
+                            put("imageSize", imageSize)
+                        }
                     })
                 })
             }

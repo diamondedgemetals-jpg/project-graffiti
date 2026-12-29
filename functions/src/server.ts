@@ -22,6 +22,14 @@ import {
 } from "./handlers";
 import { createGooglePlayVerifier, googleAdMobSsvVerifier } from "./verifiers";
 import {
+  AiHandlerDeps,
+  AiHttpError,
+  generateDesignHandler,
+  generateGraffitiArtHandler,
+  generateStickerHandler,
+  suggestTagsHandler,
+} from "./ai";
+import {
   GraffitiCloudEvent,
   GraffitiCloudEventType,
   PlayRtdnNotification,
@@ -44,6 +52,7 @@ export interface ServerDeps {
   playVerifier: PlayPurchaseVerifier;
   admobSsvVerifier: AdMobSsvVerifier;
   pubSubPublisher?: PubSubPublisher;
+  aiDeps?: AiHandlerDeps;
   handlerConfig?: HandlerConfig;
 }
 
@@ -200,6 +209,9 @@ function extractBearerToken(req: http.IncomingMessage): string {
 }
 
 function mapError(err: unknown): { statusCode: number; code: string; message: string } {
+  if (err instanceof AiHttpError) {
+    return { statusCode: err.statusCode, code: err.code, message: err.message };
+  }
   if (err instanceof HttpStatusError) {
     return { statusCode: err.statusCode, code: `http-${err.statusCode}`, message: err.message };
   }
@@ -234,7 +246,44 @@ export function createAppServer(deps: ServerDeps = createFirebaseDeps()): http.S
           firestoreConfigured: deps.isConfigured(),
           pubsubConfigured: Boolean(deps.pubSubPublisher),
           pubsubTopic: pubSubCfg.cloudEventsTopic,
+          aiConfigured: Boolean(deps.aiDeps?.apiKey?.trim() || process.env.GEMINI_API_KEY?.trim()),
         });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/ai/sticker") {
+        const token = extractBearerToken(req);
+        await deps.verifyIdToken(token);
+        const body = await readJsonBody(req);
+        const result = await generateStickerHandler(body, deps.aiDeps);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/ai/graffiti-art") {
+        const token = extractBearerToken(req);
+        await deps.verifyIdToken(token);
+        const body = await readJsonBody(req);
+        const result = await generateGraffitiArtHandler(body, deps.aiDeps);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/ai/design") {
+        const token = extractBearerToken(req);
+        await deps.verifyIdToken(token);
+        const body = await readJsonBody(req);
+        const result = await generateDesignHandler(body, deps.aiDeps);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/ai/tags") {
+        const token = extractBearerToken(req);
+        await deps.verifyIdToken(token);
+        const body = await readJsonBody(req);
+        const result = await suggestTagsHandler(body, deps.aiDeps);
+        sendJson(res, 200, result);
         return;
       }
 
