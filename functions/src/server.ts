@@ -29,6 +29,7 @@ import {
   generateStickerHandler,
   suggestTagsHandler,
 } from "./ai";
+import { Graffiti8kError, Graffiti8kJobManager } from "./graffiti8k";
 import {
   GraffitiCloudEvent,
   GraffitiCloudEventType,
@@ -53,6 +54,7 @@ export interface ServerDeps {
   admobSsvVerifier: AdMobSsvVerifier;
   pubSubPublisher?: PubSubPublisher;
   aiDeps?: AiHandlerDeps;
+  graffiti8kManager?: Graffiti8kJobManager;
   handlerConfig?: HandlerConfig;
 }
 
@@ -209,6 +211,9 @@ function extractBearerToken(req: http.IncomingMessage): string {
 }
 
 function mapError(err: unknown): { statusCode: number; code: string; message: string } {
+  if (err instanceof Graffiti8kError) {
+    return { statusCode: err.statusCode, code: err.code, message: err.message };
+  }
   if (err instanceof AiHttpError) {
     return { statusCode: err.statusCode, code: err.code, message: err.message };
   }
@@ -232,11 +237,68 @@ function mapError(err: unknown): { statusCode: number; code: string; message: st
 }
 
 export function createAppServer(deps: ServerDeps = createFirebaseDeps()): http.Server {
+  const graffiti8k = deps.graffiti8kManager ?? new Graffiti8kJobManager();
+
   return http.createServer(async (req, res) => {
     try {
       const method = (req.method ?? "GET").toUpperCase();
       const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
       const pathname = url.pathname;
+
+      if (pathname.startsWith("/api/generate-graffiti")) {
+        const corsOrigin = process.env.GRAFFITI_8K_CORS_ORIGIN?.trim() || "*";
+        res.setHeader("Access-Control-Allow-Origin", corsOrigin);
+        res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+        res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization");
+        if (method === "OPTIONS") {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+      }
+
+      if (method === "POST" && pathname === "/api/generate-graffiti") {
+        if (process.env.GRAFFITI_8K_REQUIRE_AUTH === "true") {
+          const token = extractBearerToken(req);
+          await deps.verifyIdToken(token);
+        }
+        const body = await readJsonBody(req);
+        const job = graffiti8k.startJob(body);
+        sendJson(res, 202, {
+          ...job,
+          pollUrl: `/api/generate-graffiti/${encodeURIComponent(job.jobId)}`,
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/generate-graffiti/webhooks/magnific") {
+        const body = await readJsonBody(req);
+        const outcome = graffiti8k.receiveMagnificWebhook(body);
+        sendJson(res, 200, { ok: true, ...outcome });
+        return;
+      }
+
+      const downloadMatch = /^\/api\/generate-graffiti\/([^/]+)\/download$/.exec(pathname);
+      if (method === "GET" && downloadMatch) {
+        const jobId = decodeURIComponent(downloadMatch[1]);
+        const file = await graffiti8k.getDownloadableImage(jobId);
+        res.writeHead(200, {
+          "Content-Type": file.mimeType,
+          "Content-Length": file.buffer.byteLength,
+          "Content-Disposition": `attachment; filename="${file.filename}"`,
+          "Cache-Control": "private, max-age=3600",
+        });
+        res.end(file.buffer);
+        return;
+      }
+
+      const statusMatch = /^\/api\/generate-graffiti\/([^/]+)$/.exec(pathname);
+      if (method === "GET" && statusMatch) {
+        const jobId = decodeURIComponent(statusMatch[1]);
+        const job = graffiti8k.getJob(jobId);
+        sendJson(res, 200, job);
+        return;
+      }
 
       if (method === "GET" && (pathname === "/healthz" || pathname === "/")) {
         const pubSubCfg = deps.pubSubPublisher?.getConfig() ?? resolvePubSubConfig();
