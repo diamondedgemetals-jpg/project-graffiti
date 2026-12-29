@@ -1,8 +1,9 @@
 import * as assert from "node:assert/strict";
 import { AddressInfo } from "node:net";
 import { test } from "node:test";
+import { AiHandlerDeps, DEFAULT_STICKER_MODEL, DEFAULT_TEXT_MODEL } from "../src/ai";
 import { ADMOB_PUBLISHER_ID } from "../src/catalog";
-import { DocRefLike, DocSnapshotLike, FirestoreLike, TransactionLike } from "../src/handlers";
+import { DocRefLike, DocSnapshotLike, DomainError, FirestoreLike, TransactionLike } from "../src/handlers";
 import { createAppServer } from "../src/server";
 
 class InMemoryFirestore implements FirestoreLike {
@@ -36,7 +37,8 @@ class InMemoryFirestore implements FirestoreLike {
 }
 
 async function withServer(
-  fn: (baseUrl: string) => Promise<void>
+  fn: (baseUrl: string) => Promise<void>,
+  aiDeps?: AiHandlerDeps
 ): Promise<void> {
   const db = new InMemoryFirestore();
   const server = createAppServer({
@@ -44,7 +46,7 @@ async function withServer(
     getDb: () => db,
     verifyIdToken: async (token) => {
       if (token === "valid-token") return "uid-123";
-      throw new Error("bad token");
+      throw new DomainError("unauthenticated", "Invalid or expired Firebase ID token.");
     },
     playVerifier: {
       async verify() {
@@ -56,6 +58,7 @@ async function withServer(
         return q.signature === "good-sig";
       },
     },
+    aiDeps,
   });
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -183,4 +186,313 @@ test("Pub/Sub status, events push, and Play RTDN push routes work end-to-end", a
     assert.equal(rtdnBody.ok, true);
     assert.equal(rtdnBody.kind, "TEST");
   });
+});
+
+test("POST /api/ai/* routes return 401 when unauthenticated (missing or invalid Bearer token)", async () => {
+  const endpoints = [
+    "/api/ai/sticker",
+    "/api/ai/graffiti-art",
+    "/api/ai/design",
+    "/api/ai/tags",
+  ];
+
+  await withServer(
+    async (baseUrl) => {
+      for (const path of endpoints) {
+        const missingHeader = await fetch(`${baseUrl}${path}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: "Neon wildstyle burner" }),
+        });
+        assert.equal(missingHeader.status, 401, `${path} missing auth should return 401`);
+        const missingBody = (await missingHeader.json()) as { ok: boolean };
+        assert.equal(missingBody.ok, false);
+
+        const badToken = await fetch(`${baseUrl}${path}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer bad-token",
+          },
+          body: JSON.stringify({ prompt: "Neon wildstyle burner" }),
+        });
+        assert.equal(badToken.status, 401, `${path} bad token should return 401`);
+        const badBody = (await badToken.json()) as { ok: boolean; code: string };
+        assert.equal(badBody.ok, false);
+        assert.equal(badBody.code, "unauthenticated");
+      }
+    },
+    {
+      apiKey: "test-gemini-key",
+      fetchImpl: async () => {
+        throw new Error("fetchImpl must not be called when unauthenticated");
+      },
+    }
+  );
+});
+
+test("POST /api/ai/sticker and /api/ai/graffiti-art return 200 with imageBase64 and mimeType on valid Bearer token", async () => {
+  let lastRequestBody: Record<string, unknown> = {};
+  const mockAiDeps: AiHandlerDeps = {
+    apiKey: "test-gemini-key",
+    fetchImpl: async (_url, init) => {
+      lastRequestBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: "image/png",
+                      data: "aW1hZ2UtZGF0YQ==",
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    },
+  };
+
+  await withServer(async (baseUrl) => {
+    const stickerRes = await fetch(`${baseUrl}/api/ai/sticker`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer valid-token",
+      },
+      body: JSON.stringify({ prompt: "Chrome spray can mascot sticker" }),
+    });
+    assert.equal(stickerRes.status, 200);
+    const stickerBody = (await stickerRes.json()) as {
+      ok: boolean;
+      model: string;
+      mimeType: string;
+      imageBase64: string;
+    };
+    assert.equal(stickerBody.ok, true);
+    assert.equal(stickerBody.model, DEFAULT_STICKER_MODEL);
+    assert.equal(stickerBody.mimeType, "image/png");
+    assert.equal(stickerBody.imageBase64, "aW1hZ2UtZGF0YQ==");
+
+    const artRes = await fetch(`${baseUrl}/api/ai/graffiti-art`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer valid-token",
+      },
+      body: JSON.stringify({ prompt: "Wildstyle KING mural" }),
+    });
+    assert.equal(artRes.status, 200);
+    const artBody = (await artRes.json()) as {
+      ok: boolean;
+      model: string;
+      mimeType: string;
+      imageBase64: string;
+    };
+    assert.equal(artBody.ok, true);
+    assert.equal(artBody.model, DEFAULT_STICKER_MODEL);
+    assert.equal(artBody.mimeType, "image/png");
+    assert.equal(artBody.imageBase64, "aW1hZ2UtZGF0YQ==");
+    const genConfig = lastRequestBody.generationConfig as {
+      imageConfig: { aspectRatio: string; imageSize: string };
+    };
+    assert.equal(genConfig.imageConfig.aspectRatio, "16:9");
+    assert.equal(genConfig.imageConfig.imageSize, "4K");
+    assert.ok(lastRequestBody.systemInstruction);
+  }, mockAiDeps);
+});
+
+test("POST /api/ai/design and /api/ai/tags return 200 with model and text on valid Bearer token", async () => {
+  const mockAiDeps: AiHandlerDeps = {
+    apiKey: "test-gemini-key",
+    fetchImpl: async (url) => {
+      const text = String(url).includes("generateContent")
+        ? "{\"palette\":[\"#FF00FF\",\"#00FFFF\"]}"
+        : "{}";
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: {
+                parts: [{ text }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    },
+  };
+
+  await withServer(async (baseUrl) => {
+    const designRes = await fetch(`${baseUrl}/api/ai/design`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer valid-token",
+      },
+      body: JSON.stringify({ prompt: "Design a cyberpunk wildstyle piece", temperature: 0.7 }),
+    });
+    assert.equal(designRes.status, 200);
+    const designBody = (await designRes.json()) as {
+      ok: boolean;
+      model: string;
+      text: string;
+    };
+    assert.equal(designBody.ok, true);
+    assert.equal(designBody.model, DEFAULT_TEXT_MODEL);
+    assert.equal(designBody.text, "{\"palette\":[\"#FF00FF\",\"#00FFFF\"]}");
+
+    const tagsRes = await fetch(`${baseUrl}/api/ai/tags`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer valid-token",
+      },
+      body: JSON.stringify({ prompt: "Suggest tags for brick wall mural" }),
+    });
+    assert.equal(tagsRes.status, 200);
+    const tagsBody = (await tagsRes.json()) as {
+      ok: boolean;
+      model: string;
+      text: string;
+    };
+    assert.equal(tagsBody.ok, true);
+    assert.equal(tagsBody.model, DEFAULT_TEXT_MODEL);
+    assert.equal(tagsBody.text, "{\"palette\":[\"#FF00FF\",\"#00FFFF\"]}");
+  }, mockAiDeps);
+});
+
+test("POST /api/ai/* routes return 400 on validation errors", async () => {
+  await withServer(
+    async (baseUrl) => {
+      const blankPrompt = await fetch(`${baseUrl}/api/ai/sticker`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer valid-token",
+        },
+        body: JSON.stringify({ prompt: "   " }),
+      });
+      assert.equal(blankPrompt.status, 400);
+      assert.equal(((await blankPrompt.json()) as { code: string }).code, "invalid-argument");
+
+      const badModel = await fetch(`${baseUrl}/api/ai/design`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer valid-token",
+        },
+        body: JSON.stringify({ prompt: "Valid prompt", model: "unlisted-model" }),
+      });
+      assert.equal(badModel.status, 400);
+      assert.equal(((await badModel.json()) as { code: string }).code, "invalid-argument");
+
+      const badAspect = await fetch(`${baseUrl}/api/ai/sticker`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer valid-token",
+        },
+        body: JSON.stringify({ prompt: "Valid prompt", aspectRatio: "21:9" }),
+      });
+      assert.equal(badAspect.status, 400);
+
+      const badTemp = await fetch(`${baseUrl}/api/ai/tags`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer valid-token",
+        },
+        body: JSON.stringify({ prompt: "Valid prompt", temperature: 3.5 }),
+      });
+      assert.equal(badTemp.status, 400);
+    },
+    { apiKey: "test-gemini-key" }
+  );
+});
+
+test("POST /api/ai/* routes return 422 on safety block without falling back across models", async () => {
+  let fetchCalls = 0;
+  const safetyAiDeps: AiHandlerDeps = {
+    apiKey: "test-gemini-key",
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      return new Response(
+        JSON.stringify({
+          promptFeedback: {
+            blockReason: "SAFETY",
+            blockReasonMessage: "Blocked by safety filter.",
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    },
+  };
+
+  await withServer(async (baseUrl) => {
+    for (const path of ["/api/ai/sticker", "/api/ai/graffiti-art", "/api/ai/design", "/api/ai/tags"]) {
+      const before = fetchCalls;
+      const res = await fetch(`${baseUrl}${path}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer valid-token",
+        },
+        body: JSON.stringify({ prompt: "Blocked prompt" }),
+      });
+      assert.equal(res.status, 422, `${path} should return 422 on safety block`);
+      assert.equal(fetchCalls - before, 1, `${path} must not fall back across models on safety block`);
+      const body = (await res.json()) as { ok: boolean; code: string; error: string };
+      assert.equal(body.ok, false);
+      assert.equal(body.code, "SAFETY");
+      assert.equal(body.error, "Blocked by safety filter.");
+    }
+  }, safetyAiDeps);
+});
+
+test("POST /api/ai/* routes return 503 AI_NOT_CONFIGURED when apiKey is empty and GEMINI_API_KEY is unset", async () => {
+  const prevGeminiKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+
+  try {
+    await withServer(
+      async (baseUrl) => {
+        const healthRes = await fetch(`${baseUrl}/healthz`);
+        assert.equal(healthRes.status, 200);
+        const healthBody = (await healthRes.json()) as { aiConfigured: boolean };
+        assert.equal(healthBody.aiConfigured, false);
+
+        for (const path of ["/api/ai/sticker", "/api/ai/graffiti-art", "/api/ai/design", "/api/ai/tags"]) {
+          const res = await fetch(`${baseUrl}${path}`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: "Bearer valid-token",
+            },
+            body: JSON.stringify({ prompt: "Neon wildstyle piece" }),
+          });
+          assert.equal(res.status, 503, `${path} should return 503 when API key is missing`);
+          const body = (await res.json()) as { ok: boolean; code: string };
+          assert.equal(body.ok, false);
+          assert.equal(body.code, "AI_NOT_CONFIGURED");
+        }
+      },
+      { apiKey: "" }
+    );
+  } finally {
+    if (prevGeminiKey !== undefined) {
+      process.env.GEMINI_API_KEY = prevGeminiKey;
+    } else {
+      delete process.env.GEMINI_API_KEY;
+    }
+  }
 });

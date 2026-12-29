@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.RenderBackendClient
 import com.example.engine.GraffitiRenderer
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -16,6 +17,7 @@ import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.InlineDataPart
 import com.google.firebase.ai.type.Part
 import com.google.firebase.ai.type.TextPart
+import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -27,6 +29,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
+import java.net.InetSocketAddress
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -49,6 +52,7 @@ class GeminiCharacterStickerServiceTest {
 
     @After
     fun tearDown() {
+        RenderBackendClient.resetForTest()
         GeminiCharacterStickerService.lastGenerationWasRealAi = false
         GeminiCharacterStickerService.lastSuccessfulModel = null
         if (FirebaseApp.getApps(context).isEmpty()) {
@@ -283,5 +287,88 @@ class GeminiCharacterStickerServiceTest {
         assertEquals(1000, srcRect.right)
         assertEquals(125, srcRect.top)
         assertEquals(875, srcRect.bottom)
+    }
+
+    @Test
+    fun generateCharacterSticker_fallsBackToRenderAiStickerAndKnocksOutChromaGreen() = runBlocking {
+        FirebaseApp.clearInstancesForTest()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        try {
+            val green = AndroidColor.rgb(0, 255, 0)
+            val src = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(green)
+            }
+            fillRectPixels(src, 12, 12, 28, 28, AndroidColor.rgb(25, 25, 30))
+            val pngBytes = ByteArrayOutputStream().use { out ->
+                assertTrue(src.compress(Bitmap.CompressFormat.PNG, 100, out))
+                out.toByteArray()
+            }
+            val b64 = Base64.encodeToString(pngBytes, Base64.NO_WRAP)
+
+            var capturedAuth: String? = null
+            server.createContext("/api/ai/sticker") { exchange ->
+                capturedAuth = exchange.requestHeaders.getFirst("Authorization")
+                val body = """{"ok":true,"model":"gemini-3.1-flash-image","mimeType":"image/png","imageBase64":"$b64"}"""
+                    .toByteArray(Charsets.UTF_8)
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+            server.start()
+            RenderBackendClient.baseUrlOverrideForTest = "http://127.0.0.1:${server.address.port}"
+            RenderBackendClient.idTokenProviderOverrideForTest = { "ephemeral-jwt-token" }
+
+            val res = GeminiCharacterStickerService.generateCharacterSticker("Graffiti robot mascot")
+            assertTrue("Expected Render fallback sticker success, got: ${res.exceptionOrNull()}", res.isSuccess)
+            val bmp = res.getOrThrow()
+            assertEquals("Bearer ephemeral-jwt-token", capturedAuth)
+            assertTrue(GeminiCharacterStickerService.lastGenerationWasRealAi)
+            assertEquals("gemini-3.1-flash-image", GeminiCharacterStickerService.lastSuccessfulModel)
+            assertEquals("Corner chroma-green must be knocked out", 0, AndroidColor.alpha(bmp.getPixel(2, 2)))
+            assertEquals("Center character must remain opaque", 255, AndroidColor.alpha(bmp.getPixel(20, 20)))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun generateCharacterSticker_and4k_preserveRenderSafetyBlockError422() = runBlocking {
+        FirebaseApp.clearInstancesForTest()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        try {
+            server.createContext("/api/ai/sticker") { exchange ->
+                val body = """{"ok":false,"code":"SAFETY","error":"Prompt blocked by AI safety filter (SAFETY)."}"""
+                    .toByteArray(Charsets.UTF_8)
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(422, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+            server.createContext("/api/ai/graffiti-art") { exchange ->
+                val body = """{"ok":false,"code":"IMAGE_SAFETY","error":"Generation stopped by AI safety filter (IMAGE_SAFETY)."}"""
+                    .toByteArray(Charsets.UTF_8)
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(422, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+            server.start()
+            RenderBackendClient.baseUrlOverrideForTest = "http://127.0.0.1:${server.address.port}"
+            RenderBackendClient.idTokenProviderOverrideForTest = { "ephemeral-jwt-token" }
+
+            val stickerRes = GeminiCharacterStickerService.generateCharacterSticker("blocked prompt")
+            assertTrue(stickerRes.isFailure)
+            val stickerEx = stickerRes.exceptionOrNull() as? AiServiceException
+            assertEquals("SAFETY", stickerEx?.errorCode)
+            assertEquals(AI_SAFETY_BLOCKED_MESSAGE, stickerEx?.message)
+            assertFalse(GeminiCharacterStickerService.lastGenerationWasRealAi)
+
+            val artRes = GeminiCharacterStickerService.generateGraffitiArt4k("blocked art prompt")
+            assertTrue(artRes.isFailure)
+            val artEx = artRes.exceptionOrNull() as? AiServiceException
+            assertEquals("IMAGE_SAFETY", artEx?.errorCode)
+            assertEquals(AI_SAFETY_BLOCKED_MESSAGE, artEx?.message)
+            assertFalse(GeminiCharacterStickerService.lastGenerationWasRealAi)
+        } finally {
+            server.stop(0)
+        }
     }
 }

@@ -8,8 +8,8 @@
   - `GraffitiBillingManager.kt`: Dual-layer billing bridge combining Google Play Billing Library + RevenueCat SDK with safe local fallback.
   - `RewardedAdManager.kt`: Google Mobile Ads AdMob rewarded ads manager awarding +1 credit on ad completion.
 - **AI Synthesis Pipeline**:
-  - `NanoBananaService.kt`: Multi-model image generation (`gemini-3.1-flash-image`, `gemini-3.1-flash-image-preview`, `gemini-2.5-flash-image`) with 3-tier fallback (REST with BYOK -> Firebase AI Logic -> Procedural Street Art Mural).
-  - Atomic credit deduction executed strictly upon valid image arrival.
+  - `GeminiGraffitiService.kt` & `GeminiCharacterStickerService.kt`: Gemini AI design generation, tag suggestions, and custom character sticker synthesis (`gemini-3.5-flash-lite` / `gemini-3.1-flash-image`) via Firebase AI Logic (with App Check) or BYOK REST API.
+  - Atomic credit deduction executed strictly upon valid AI result arrival.
 - **Platform & Security**:
   - `MainActivity.kt`: `FLAG_SECURE` window security toggle and enforcement.
   - `ExportDialog.kt` & `GraffitiRenderer.kt`: Transparent sticker export, print poster, Android share sheet, and watermark strip on Free tier.
@@ -28,7 +28,7 @@
 | 4 | Consumable Refill Packs | 50 credits ($2.99) and 180 credits ($6.99) refill SKUs + upgrade option | M1 | R2 |
 | 5 | AdMob Rewarded Ads | Watch rewarded ad to receive +1 AI credit with test IDs & config | M1 | R2 |
 | 6 | BYOK Gemini Key Escape Hatch | Lifetime pass holders can input personal `GEMINI_API_KEY` for unlimited free generations | M1 | R2 |
-| 7 | Header Credit Pill & Store Modal | Top bar clickable counter (`🍌 3 AI` / `👑 PRO • 220 AI`) opening store dialog | M1 | R3 |
+| 7 | Header Credit Pill & Store Modal | Top bar clickable counter (`🎨 PAID • 3 AI` / `👑 PRO • 220 AI`) opening store dialog | M1 | R3 |
 | 8 | Synthesize CTA Layout & Text Fix | Fixed height and text sizing to prevent clipping, dynamic credit cost | M1 | R3 |
 | 9 | Atomic Credit Deduction | Strict deduction of 1 credit only upon valid image receipt; never on error | M1 | R3 |
 | 10 | Billing Bridge & Persistence | Google Play Billing + RevenueCat + safe local SharedPreferences fallback | M2 | R4 |
@@ -55,16 +55,15 @@
 
 ### MonetizationStore ↔ GraffitiViewModel
 - `UserWalletState(subscriptionTier, isProSubscribed, aiCredits, totalGenerationsUsed, customGeminiKey, purchasedSkus)`
-- `fun canSynthesizeNanoBanana(wallet: UserWalletState): Boolean`
+- `fun canGenerateAi(wallet: UserWalletState): Boolean`
 - `fun canUseByok(wallet: UserWalletState): Boolean`
 - `fun deductOneAiCredit(wallet: UserWalletState): UserWalletState`
 - `fun addAiCredits(wallet: UserWalletState, amount: Int): UserWalletState`
 - `fun applyPurchaseEntitlement(wallet: UserWalletState, sku: String): UserWalletState`
 
-### NanoBananaService ↔ GraffitiViewModel
-- `suspend fun generateImage(promptText: String, customApiKey: String? = null): Result<Bitmap>`
-- `suspend fun editImage(inputBitmap: Bitmap, editInstruction: String, customApiKey: String? = null): Result<Bitmap>`
-- Contract: Result strictly returns `Result.success(Bitmap)` on valid image or procedural fallback; deduction occurs only after successful receipt.
+### GeminiCharacterStickerService ↔ GraffitiViewModel
+- `suspend fun generateCharacterSticker(characterPrompt: String, onSprayCan: Boolean = true, customApiKey: String? = null): Result<Bitmap>`
+- Contract: Result strictly returns `Result.success(Bitmap)` on valid image or `Result.failure(AiServiceException)` on error; deduction occurs only after successful receipt.
 
 ### RewardedAdManager ↔ UI
 - `fun loadRewardedAd(activity: Activity)`
@@ -77,10 +76,11 @@
 - `app/src/main/java/com/example/model/MonetizationStore.kt`: Tier models, wallet state, SKU definitions, entitlement logic.
 - `app/src/main/java/com/example/ads/RewardedAdManager.kt`: AdMob rewarded ads loading and reward callbacks.
 - `app/src/main/java/com/example/billing/GraffitiBillingManager.kt`: RevenueCat and Play Store billing bridge with local fallback.
-- `app/src/main/java/com/example/ai/NanoBananaService.kt`: AI generation, valid model names (`gemini-3.1-flash-image`, `gemini-3.1-flash-image-preview`, `gemini-2.5-flash-image`), BYOK key injection, procedural mural fallback.
+- `app/src/main/java/com/example/ai/GeminiAiSupport.kt`: Shared AI error constants, `AiServiceException`, and Firebase error/retry classification helpers.
+- `app/src/main/java/com/example/ai/GeminiCharacterStickerService.kt`: Custom character sticker synthesis (`gemini-3.1-flash-image`, `gemini-3.1-flash-image-preview`, `gemini-3.1-flash-lite-image`, `gemini-2.5-flash-image`), BYOK key injection, and background knockout.
 - `app/src/main/java/com/example/ui/GraffitiViewModel.kt`: Atomic credit deduction, wallet state flow, tier gating, export watermarking.
 - `app/src/main/java/com/example/ui/GraffitiScreen.kt`: Header credit pill, navigation, dialog state.
-- `app/src/main/java/com/example/ui/components/NanoBananaAiStudioPage.kt`: Synthesize CTA button layout and dynamic credit label.
+- `app/src/main/java/com/example/ui/components/GeminiGraffitiAiCard.kt`: Gemini AI Designer, tag suggestions, and custom character sticker controls.
 - `app/src/main/java/com/example/ui/components/ProSubscriptionDialog.kt`: Pro store dialog, refill pack UI, alignment fix.
 - `app/src/main/java/com/example/ui/components/ExportDialog.kt`: Sticker export, print, share, save HD.
 - `app/src/main/java/com/example/ui/components/LegalDocsDialog.kt`: Updated Terms of Service & Privacy Policy.

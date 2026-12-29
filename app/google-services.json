@@ -22,6 +22,72 @@
           }
         },
         {
+          "client_id": "612681731576-qqamreclhuv2ls6v5p81undr569dhe11.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.graffiti.qpmkrz",
+            "certificate_hash": "72a4f88e7c23e936c7d282a0999605a388dff831"
+          }
+        },
+        {
+          "client_id": "612681731576-b6kqh52l32tn3tmkq3lohrjel3tp3d3d.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDbD3mpUBE9GsAMgY6bjW9qIJfIixiiunY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "612681731576-b6kqh52l32tn3tmkq3lohrjel3tp3d3d.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:612681731576:android:991ce51ab7ad67ce675a0d",
+        "android_client_info": {
+          "package_name": "com.diamodedgemetals.prosper"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "612681731576-b6kqh52l32tn3tmkq3lohrjel3tp3d3d.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDbD3mpUBE9GsAMgY6bjW9qIJfIixiiunY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "612681731576-b6kqh52l32tn3tmkq3lohrjel3tp3d3d.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:612681731576:android:7e9459485a16cd4a675a0d",
+        "android_client_info": {
+          "package_name": "com.kindcolorconnx.app"
+        }
+      },
+      "oauth_client": [
+        {
           "client_id": "612681731576-b6kqh52l32tn3tmkq3lohrjel3tp3d3d.apps.googleusercontent.com",
           "client_type": 3
         }

@@ -180,7 +180,7 @@ class EngageIntegrationTest {
         val entityIds = entities.mapNotNull { (it as? GenericFeaturedEntity)?.entityId?.orNull() }.toSet()
         assertTrue(entityIds.contains("workspace_freehand_canvas"))
         assertTrue(entityIds.contains("workspace_wildstyle_studio"))
-        assertFalse(entityIds.any { it.contains("nano") })
+        assertFalse(entityIds.any { it.contains("legacy_unknown") })
     }
 
     @Test
@@ -316,12 +316,12 @@ class EngageIntegrationTest {
 
         assertNull(
             EngageDeepLinkRouter.parse(
-                Intent(Intent.ACTION_VIEW, Uri.parse("graffiti://studio?page=nano_banana"))
+                Intent(Intent.ACTION_VIEW, Uri.parse("graffiti://studio?page=legacy_unknown"))
             )
         )
         assertNull(
             EngageDeepLinkRouter.parse(
-                Intent(Intent.ACTION_VIEW, Uri.parse("graffiti://studio?page=nano_banana_ai"))
+                Intent(Intent.ACTION_VIEW, Uri.parse("graffiti://studio?page=legacy_unknown_page"))
             )
         )
 

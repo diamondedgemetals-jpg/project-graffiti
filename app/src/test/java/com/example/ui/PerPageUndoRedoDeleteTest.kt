@@ -241,7 +241,7 @@ class PerPageUndoRedoDeleteTest {
         composeTestRule.onNodeWithTag("tab_wildstyle_studio").assertIsDisplayed()
         assertEquals(
             0,
-            composeTestRule.onAllNodesWithTag("tab_nano_banana_ai").fetchSemanticsNodes().size
+            composeTestRule.onAllNodesWithTag("tab_legacy_ai").fetchSemanticsNodes().size
         )
     }
 }

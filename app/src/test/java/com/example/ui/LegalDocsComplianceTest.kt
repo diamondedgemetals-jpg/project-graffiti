@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.GraffitiDao
 import com.example.data.GraffitiRepository
@@ -194,8 +195,8 @@ class LegalDocsComplianceTest {
         assertEquals(0, composeTestRule.onAllNodesWithTag("btn_delete_cloud_account").fetchSemanticsNodes().size)
 
         // Legal links inside CloudSyncDialog must trigger callbacks
-        composeTestRule.onNodeWithTag("link_terms_from_cloud").performClick()
-        composeTestRule.onNodeWithTag("link_privacy_from_cloud").performClick()
+        composeTestRule.onNodeWithTag("link_terms_from_cloud").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("link_privacy_from_cloud").performScrollTo().performClick()
         assertTrue("link_terms_from_cloud must invoke onOpenTerms", termsClicked)
         assertTrue("link_privacy_from_cloud must invoke onOpenPrivacy", privacyClicked)
 
@@ -244,7 +245,7 @@ class LegalDocsComplianceTest {
 
         // Parity across ALL THREE (LegalDocsDialog.kt, public/terms.html, public/privacy.html)
         val sharedMarkers = listOf(
-            "3.18.11",
+            "3.18.23",
             "December 2026",
             "FLAG_SECURE",
             "diamondedgemetals@gmail.com",
@@ -269,11 +270,13 @@ class LegalDocsComplianceTest {
             assertFalse("public/privacy.html must NOT contain stale '$forbidden'", privacyHtmlText.contains(forbidden, ignoreCase = true))
         }
 
-        // Terms parity (5 SKUs + 110 AI + non-paying lock / paid unlock + Clear Sticker + BYOK + Report AI + dynamic FLAG_SECURE)
+        // Terms parity (5 SKUs + 100 AI + non-paying lock / paid unlock + Clear Sticker + BYOK + Report AI + dynamic FLAG_SECURE)
         val termsMarkers = listOf(
             "annual_street_king_499",
             "annual_all_city_legend_999",
             "lifetime_all_city_legend_2199",
+            "credits_refill_15_299",
+            "credits_refill_45_699",
             "credits_refill_50_299",
             "credits_refill_180_699",
             "\$4.99",
@@ -281,7 +284,7 @@ class LegalDocsComplianceTest {
             "\$21.99",
             "\$2.99",
             "\$6.99",
-            "110 AI",
+            "100 AI",
             "Freehand",
             "Clear Sticker",
             "CLEAR_VINYL",
