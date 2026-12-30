@@ -23,9 +23,9 @@ android {
     applicationId = "com.aistudio.graffiti.qpmkrz"
     minSdk = 24
     targetSdk = 36
-    // Must stay monotonically above the last uploaded Play Store build (10950 / 3.18.25).
-    versionCode = 10951
-    versionName = "3.18.26"
+    // Must stay monotonically above the last uploaded Play Store build (10951 / 3.18.26).
+    versionCode = 10952
+    versionName = "3.18.27"
 
     val renderApiBaseUrl = (System.getenv("RENDER_API_BASE_URL")
       ?: keystoreProps.getProperty("renderApiBaseUrl")

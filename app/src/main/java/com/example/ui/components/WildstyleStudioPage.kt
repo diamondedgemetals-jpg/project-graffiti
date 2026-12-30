@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -307,7 +309,7 @@ fun WildstyleStudioPage(
     }
 
     val bottomDockCollapsedHeight = 114.dp
-    val bottomDockExpandedHeight = 200.dp
+    val bottomDockExpandedHeight = 380.dp
 
     Box(
         modifier = modifier
@@ -505,12 +507,63 @@ fun WildstyleStudioPage(
                 )
                 .testTag("wildstyle_bottom_controls")
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(scrollState)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Pinned collapsible / expandable handle tab (always visible at top of bottom drawer)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF191D2E))
+                        .clickable { isDrawerExpanded = !isDrawerExpanded }
+                        .pointerInput(Unit) {
+                            detectVerticalDragGestures { _, dragAmount ->
+                                if (dragAmount < -14f && !isDrawerExpanded) {
+                                    isDrawerExpanded = true
+                                } else if (dragAmount > 14f && isDrawerExpanded) {
+                                    isDrawerExpanded = false
+                                }
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                        .testTag("wildstyle_drawer_handle_tab")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(28.dp)
+                            .height(3.dp)
+                            .background(Color(0xFF4A5373), RoundedCornerShape(2.dp))
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(
+                        imageVector = if (isDrawerExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                        contentDescription = if (isDrawerExpanded) "Collapse controls" else "Expand controls",
+                        tint = Color(0xFF00DCFF),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (isDrawerExpanded) "COLLAPSE TOOLS" else "EXPAND TOOLS & BUTTONS",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.6.sp,
+                        color = Color(0xFF00DCFF)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (isDrawerExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                        contentDescription = null,
+                        tint = Color(0xFF00DCFF),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
                 // ---- Editable Piece Name / Text Control (replaces non-editable bottom "GRAFFITI") ----
                 OutlinedTextField(
                     value = config.text,
@@ -1300,6 +1353,7 @@ fun WildstyleStudioPage(
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
+                }
                 }
             }
         }
