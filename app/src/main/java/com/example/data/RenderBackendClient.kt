@@ -60,9 +60,9 @@ object RenderBackendClient {
 
     private val defaultHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            // Generous timeouts to absorb Render free-tier cold starts and 4K Gemini image generation.
+            // Generous timeouts to absorb Render cold starts, 4K Gemini generation, and Magnific sharpening.
             .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(70, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .build()
     }

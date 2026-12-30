@@ -2492,13 +2492,15 @@ class GraffitiViewModel(
             var completion: Pair<Boolean, String>? = null
             _isGeneratingGraffiti4k.value = true
             try {
-                withTimeout(95_000L) {
+                withTimeout(130_000L) {
                     val customKey = if (reservation.usedByok) reservation.customKey else null
                     val result = GeminiCharacterStickerService.generateGraffitiArt4k(
                         prompt = cleanedPrompt,
                         tagText = cleanedTag,
                         aspectRatio = "16:9",
                         imageSize = "4K",
+                        targetResolution = "4k_sharp",
+                        upscaleWithMagnific = true,
                         customApiKey = customKey
                     )
                     result.fold(
@@ -2508,7 +2510,12 @@ class GraffitiViewModel(
                             if (applyToWall) {
                                 applyCustomWallBitmap(bitmap)
                             }
-                            completion = true to "🎨 4K Gemini Graffiti artwork generated!"
+                            val msg = if (GeminiCharacterStickerService.lastGenerationUpscaledBy == "magnific") {
+                                "🎨 4K Gemini + Magnific Ultra-Sharp artwork generated!"
+                            } else {
+                                "🎨 4K Gemini Custom Graffiti artwork generated!"
+                            }
+                            completion = true to msg
                         },
                         onFailure = { error ->
                             succeeded = false

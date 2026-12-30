@@ -16,10 +16,12 @@ import {
   GraffitiJobRecord,
   GraffitiStyle,
   NormalizedGraffitiRequest,
+  TARGET_RESOLUTIONS,
+  TargetResolution,
   UPSCALER_PROVIDERS,
   UpscalerProviderName,
   UpscalerService,
-  estimate8kDimensions,
+  estimateTargetDimensions,
 } from "./types";
 
 const MAX_USER_PROMPT_LEN = 1200;
@@ -59,7 +61,9 @@ export function validateGenerateGraffitiRequest(raw: unknown): NormalizedGraffit
     });
   }
 
-  const rawStyle = typeof body.graffiti_style === "string" ? body.graffiti_style.trim().toLowerCase() : "wildstyle";
+  const rawStyle = typeof body.graffiti_style === "string" && body.graffiti_style.trim()
+    ? body.graffiti_style.trim().toLowerCase()
+    : "custom";
   if (!(GRAFFITI_STYLES as readonly string[]).includes(rawStyle)) {
     throw new Graffiti8kError(
       `Invalid graffiti_style "${rawStyle}". Allowed: ${GRAFFITI_STYLES.join(", ")}.`,
@@ -67,11 +71,23 @@ export function validateGenerateGraffitiRequest(raw: unknown): NormalizedGraffit
     );
   }
 
-  const rawAspect = typeof body.aspect_ratio === "string" ? body.aspect_ratio.trim() : "16:9";
+  const rawAspect = typeof body.aspect_ratio === "string" && body.aspect_ratio.trim()
+    ? body.aspect_ratio.trim()
+    : "16:9";
   if (!(GRAFFITI_ASPECT_RATIOS as readonly string[]).includes(rawAspect)) {
     throw new Graffiti8kError(
       `Invalid aspect_ratio "${rawAspect}". Allowed: ${GRAFFITI_ASPECT_RATIOS.join(", ")}.`,
       { statusCode: 400, code: "INVALID_ASPECT_RATIO" }
+    );
+  }
+
+  const rawTargetRes = typeof body.target_resolution === "string" && body.target_resolution.trim()
+    ? body.target_resolution.trim().toLowerCase()
+    : "4k_sharp";
+  if (!(TARGET_RESOLUTIONS as readonly string[]).includes(rawTargetRes)) {
+    throw new Graffiti8kError(
+      `Invalid target_resolution "${rawTargetRes}". Allowed: ${TARGET_RESOLUTIONS.join(", ")}.`,
+      { statusCode: 400, code: "INVALID_TARGET_RESOLUTION" }
     );
   }
 
@@ -108,6 +124,7 @@ export function validateGenerateGraffitiRequest(raw: unknown): NormalizedGraffit
     graffitiStyle: rawStyle as GraffitiStyle,
     letteringText,
     aspectRatio: rawAspect as GraffitiAspectRatio,
+    targetResolution: rawTargetRes as TargetResolution,
     upscalerProvider,
     upscalePrompt,
   };
@@ -320,7 +337,7 @@ export class Graffiti8kJobManager {
       record.progress = 65;
       record.updatedAt = this.now();
 
-      // Stage 3: 8K AI Upscaling Layer (MagnificProvider or CrispEdgeUpscalerProvider)
+      // Stage 3: Magnific AI Upscaling / Sharpening Layer (4K Ultra Sharp or 8K Ultra HD)
       const upscaler = this.deps.upscalerFactory
         ? this.deps.upscalerFactory(record.request.upscalerProvider)
         : createUpscalerService({
@@ -328,9 +345,16 @@ export class Graffiti8kJobManager {
             fetchImpl: this.deps.fetchImpl,
           });
 
+      const scaleFactor: 2 | 4 = record.request.targetResolution === "8k" ? 4 : 2;
+      const targetLabel = scaleFactor === 4 ? "8K Ultra HD" : "4K Ultra Sharp";
+      const targetDims = estimateTargetDimensions(
+        record.request.aspectRatio,
+        record.request.targetResolution
+      );
+
       record.stage = "upscaling_8k";
       record.progress = 70;
-      record.stageMessage = `Upscaling 4x to 8K Ultra HD via ${upscaler.name}...`;
+      record.stageMessage = `Sharpening & upscaling ${scaleFactor}x to ${targetLabel} via Magnific AI...`;
       record.updatedAt = this.now();
 
       const upscaled = await upscaler.upscale(
@@ -338,7 +362,7 @@ export class Graffiti8kJobManager {
           imageBase64: base.imageBase64,
           mimeType: base.mimeType,
           prompt: record.request.upscalePrompt ?? DEFAULT_GRAFFITI_8K_UPSCALE_PROMPT,
-          scaleFactor: 4,
+          scaleFactor,
         },
         (evt) => {
           record.upscale = {
@@ -346,13 +370,13 @@ export class Graffiti8kJobManager {
             externalJobId: evt.externalJobId,
             providerStatus: evt.providerStatus,
             mimeType: "image/png",
-            scaleFactor: 4,
-            targetResolutionLabel: "8K Ultra HD",
-            estimatedDimensions: estimate8kDimensions(record.request.aspectRatio),
+            scaleFactor,
+            targetResolutionLabel: targetLabel,
+            estimatedDimensions: targetDims,
           };
           // Map upscaler 0..100 into overall job progress 70..98
           record.progress = Math.min(98, 70 + Math.round(evt.progressPercent * 0.28));
-          record.stageMessage = `Upscaling 4x to 8K (${evt.provider}: ${evt.providerStatus})...`;
+          record.stageMessage = `Magnific AI ${scaleFactor}x (${evt.providerStatus})...`;
           record.updatedAt = this.now();
         }
       );
@@ -366,11 +390,11 @@ export class Graffiti8kJobManager {
         mimeType: upscaled.mimeType,
         scaleFactor: upscaled.scaleFactor,
         targetResolutionLabel: upscaled.targetResolutionLabel,
-        estimatedDimensions: estimate8kDimensions(record.request.aspectRatio),
+        estimatedDimensions: targetDims,
       };
       record.stage = "complete";
       record.progress = 100;
-      record.stageMessage = "8K graffiti masterpiece ready.";
+      record.stageMessage = `${targetLabel} custom graffiti ready.`;
       record.completedAt = this.now();
       record.updatedAt = record.completedAt;
     } catch (err) {

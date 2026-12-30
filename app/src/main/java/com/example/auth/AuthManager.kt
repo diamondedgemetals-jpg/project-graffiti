@@ -77,12 +77,10 @@ object AuthManager {
         return null
     }
 
-    private fun getWebClientId(context: Context): String? {
-        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-        if (resId == 0) return null
+    internal fun getWebClientId(context: Context): String? {
         return try {
-            context.getString(resId).takeIf { it.isNotBlank() }
-        } catch (e: Exception) {
+            context.getString(com.example.R.string.default_web_client_id).takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
             null
         }
     }

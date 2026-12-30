@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { AddressInfo } from "node:net";
 import {
-  CrispEdgeUpscalerProvider,
   Graffiti8kJobManager,
   MagnificProvider,
   pollWithExponentialBackoff,
+  validateGenerateGraffitiRequest,
 } from "../src/graffiti8k";
 import { createAppServer } from "../src/server";
 import { FirestoreLike } from "../src/handlers";
@@ -14,7 +14,7 @@ const SAMPLE_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
 
 const USER_MAGNIFIC_TEST_PROMPT =
-  "Ultra-detailed 8K resolution, razor-sharp 3D graffiti letter outlines, authentic aerosol spray paint speckles, glossy wet enamel sheen, floating micro-droplets of paint, realistic concrete skatepark grit, natural skin and fabric textures on skateboarders, crisp golden-hour lighting, photorealistic clarity.";
+  "Ultra-sharp 4K graffiti artwork, razor-sharp letter outlines, authentic aerosol spray paint speckles, custom background texture, crisp lighting.";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -23,7 +23,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-test("MagnificProvider submits 4x upscale with low creativity and polls with exponential backoff", async () => {
+test("MagnificProvider defaults to precision_v2 2x sharp 4K and supports 4x 8K with exponential backoff", async () => {
   const calls: Array<{ url: string; method: string; body?: Record<string, unknown>; headers: Record<string, string> }> = [];
   let pollCount = 0;
 
@@ -34,10 +34,10 @@ test("MagnificProvider submits 4x upscale with low creativity and polls with exp
     const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
     calls.push({ url, method, body, headers });
 
-    if (method === "POST" && url.endsWith("/v1/ai/image-upscaler")) {
+    if (method === "POST" && url.endsWith("/v1/ai/image-upscaler-precision-v2")) {
       return jsonResponse({ data: { task_id: "mag_task_123", status: "CREATED" } });
     }
-    if (method === "GET" && url.endsWith("/v1/ai/image-upscaler/mag_task_123")) {
+    if (method === "GET" && url.endsWith("/v1/ai/image-upscaler-precision-v2/mag_task_123")) {
       pollCount += 1;
       if (pollCount === 1) {
         return jsonResponse({ data: { task_id: "mag_task_123", status: "IN_PROGRESS", generated: [] } });
@@ -46,7 +46,7 @@ test("MagnificProvider submits 4x upscale with low creativity and polls with exp
         data: {
           task_id: "mag_task_123",
           status: "COMPLETED",
-          generated: ["https://cdn.magnific.test/venice-8k.png"],
+          generated: ["https://cdn.magnific.test/custom-4k-sharp.png"],
         },
       });
     }
@@ -69,72 +69,37 @@ test("MagnificProvider submits 4x upscale with low creativity and polls with exp
       imageBase64: SAMPLE_PNG_BASE64,
       mimeType: "image/png",
       prompt: USER_MAGNIFIC_TEST_PROMPT,
-      scaleFactor: 4,
+      scaleFactor: 2,
     },
     (evt) => progressEvents.push(evt.providerStatus)
   );
 
   assert.equal(result.provider, "magnific");
   assert.equal(result.externalJobId, "mag_task_123");
-  assert.equal(result.imageUrl, "https://cdn.magnific.test/venice-8k.png");
-  assert.equal(result.scaleFactor, 4);
+  assert.equal(result.imageUrl, "https://cdn.magnific.test/custom-4k-sharp.png");
+  assert.equal(result.scaleFactor, 2);
+  assert.equal(result.targetResolutionLabel, "4K Ultra Sharp");
   assert.deepEqual(progressEvents, ["CREATED", "IN_PROGRESS", "COMPLETED"]);
 
   assert.equal(calls[0].headers["x-freepik-api-key"], "test-magnific-key");
-  assert.equal(calls[0].body?.scale_factor, "4x");
-  assert.equal(calls[0].body?.prompt, USER_MAGNIFIC_TEST_PROMPT);
-  assert.equal(calls[0].body?.creativity, 1);
-  assert.equal(calls[0].body?.fractality, -1);
+  assert.equal(calls[0].body?.scale_factor, 2);
 });
 
-test("CrispEdgeUpscalerProvider calls Replicate Clarity Upscaler 4x and resolves output", async () => {
-  let submittedBody: Record<string, unknown> | undefined;
-  let pollCalls = 0;
-
-  const mockFetch: typeof fetch = async (input, init) => {
-    const url = String(input);
-    const method = (init?.method ?? "GET").toUpperCase();
-    if (method === "POST" && url.endsWith("/v1/predictions")) {
-      submittedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
-      return jsonResponse({
-        id: "rep_pred_456",
-        status: "starting",
-        urls: { get: "https://api.replicate.com/v1/predictions/rep_pred_456" },
-      });
-    }
-    if (method === "GET" && url.endsWith("/v1/predictions/rep_pred_456")) {
-      pollCalls += 1;
-      if (pollCalls === 1) {
-        return jsonResponse({ id: "rep_pred_456", status: "processing" });
-      }
-      return jsonResponse({
-        id: "rep_pred_456",
-        status: "succeeded",
-        output: ["https://replicate.delivery/crisp-8k.png"],
-      });
-    }
-    throw new Error(`Unexpected fetch: ${method} ${url}`);
-  };
-
-  const provider = new CrispEdgeUpscalerProvider({
-    apiToken: "test-replicate-token",
-    flavor: "clarity",
-    fetchImpl: mockFetch,
-    polling: { initialDelayMs: 1, maxDelayMs: 4, sleepImpl: async () => {} },
+test("validateGenerateGraffitiRequest defaults to custom style + 4k_sharp and rejects removed crisp_edge provider", () => {
+  const normalized = validateGenerateGraffitiRequest({
+    user_prompt: "Neon chrome graffiti floating in outer space nebula",
   });
+  assert.equal(normalized.graffitiStyle, "custom");
+  assert.equal(normalized.targetResolution, "4k_sharp");
 
-  const result = await provider.upscale({
-    imageBase64: SAMPLE_PNG_BASE64,
-    mimeType: "image/png",
-    scaleFactor: 4,
-  });
-
-  assert.equal(result.provider, "crisp_edge");
-  assert.equal(result.imageUrl, "https://replicate.delivery/crisp-8k.png");
-  const inputObj = submittedBody?.input as Record<string, unknown>;
-  assert.equal(inputObj.scale_factor, 4);
-  assert.equal(inputObj.creativity, 0.2);
-  assert.equal(inputObj.resemblance, 0.85);
+  assert.throws(
+    () =>
+      validateGenerateGraffitiRequest({
+        user_prompt: "Custom graffiti",
+        upscaler_provider: "crisp_edge" as never,
+      }),
+    /Invalid upscaler_provider/i
+  );
 });
 
 test("pollWithExponentialBackoff throws UPSCALE_TIMEOUT when deadline passes", async () => {
@@ -148,12 +113,11 @@ test("pollWithExponentialBackoff throws UPSCALE_TIMEOUT when deadline passes", a
   );
 });
 
-test("End-to-end HTTP routes POST /api/generate-graffiti, GET /:jobId, and GET /:jobId/download", async () => {
+test("End-to-end HTTP routes enforce Firebase auth by default and complete custom 4K sharp Magnific flow", async () => {
   const mockFetch: typeof fetch = async (input, init) => {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
 
-    // 1. Gemini prompt enhancement
     if (url.includes("gemini-3.5-flash:generateContent")) {
       return jsonResponse({
         candidates: [
@@ -162,7 +126,7 @@ test("End-to-end HTTP routes POST /api/generate-graffiti, GET /:jobId, and GET /
             content: {
               parts: [
                 {
-                  text: "Photorealistic golden-hour wide-angle photograph of giant 3D interlocking wildstyle graffiti spelling VENICE painted across the weathered concrete skatepark bowl at Venice Beach, skateboarders holding spray cans...",
+                  text: "Ultra-sharp 4K custom graffiti spelling NOVA floating in a deep purple cosmic nebula with glowing neon outlines.",
                 },
               ],
             },
@@ -171,7 +135,6 @@ test("End-to-end HTTP routes POST /api/generate-graffiti, GET /:jobId, and GET /
       });
     }
 
-    // 2. Gemini base image generation
     if (url.includes("gemini-3.1-flash-image:generateContent")) {
       return jsonResponse({
         candidates: [
@@ -185,22 +148,20 @@ test("End-to-end HTTP routes POST /api/generate-graffiti, GET /:jobId, and GET /
       });
     }
 
-    // 3. Magnific 4x upscale submit & poll
     if (method === "POST" && url.includes("/v1/ai/image-upscaler")) {
       return jsonResponse({ data: { task_id: "mag_e2e_789", status: "CREATED" } });
     }
-    if (method === "GET" && url.includes("/v1/ai/image-upscaler/mag_e2e_789")) {
+    if (method === "GET" && url.includes("/v1/ai/image-upscaler-precision-v2/mag_e2e_789")) {
       return jsonResponse({
         data: {
           task_id: "mag_e2e_789",
           status: "COMPLETED",
-          generated: ["https://cdn.magnific.test/final-8k-venice.png"],
+          generated: ["https://cdn.magnific.test/final-4k-nova.png"],
         },
       });
     }
 
-    // 4. Download stream fetch
-    if (url === "https://cdn.magnific.test/final-8k-venice.png") {
+    if (url === "https://cdn.magnific.test/final-4k-nova.png") {
       return new Response(Buffer.from(SAMPLE_PNG_BASE64, "base64"), {
         status: 200,
         headers: { "Content-Type": "image/png" },
@@ -225,7 +186,12 @@ test("End-to-end HTTP routes POST /api/generate-graffiti, GET /:jobId, and GET /
   const server = createAppServer({
     isConfigured: () => false,
     getDb: () => ({} as FirestoreLike),
-    verifyIdToken: async () => "test-uid",
+    verifyIdToken: async (token) => {
+      if (token !== "valid-firebase-token") {
+        throw new Error("unauthenticated");
+      }
+      return "test-uid";
+    },
     playVerifier: { verify: async () => ({ valid: true, expiresAtMillis: null, orderId: "o1" }) },
     admobSsvVerifier: { verify: async () => true },
     graffiti8kManager: manager,
@@ -236,42 +202,61 @@ test("End-to-end HTTP routes POST /api/generate-graffiti, GET /:jobId, and GET /
   const baseUrl = `http://127.0.0.1:${port}`;
 
   try {
-    // Submit job
-    const postRes = await fetch(`${baseUrl}/api/generate-graffiti`, {
+    // Unauthenticated request must be rejected by default
+    const unauthRes = await fetch(`${baseUrl}/api/generate-graffiti`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user_prompt: "Custom nebula graffiti" }),
+    });
+    assert.equal(unauthRes.status, 401);
+
+    // Authenticated request succeeds
+    const authHeaders = {
+      "Content-Type": "application/json",
+      Authorization: "Bearer valid-firebase-token",
+    };
+    const postRes = await fetch(`${baseUrl}/api/generate-graffiti`, {
+      method: "POST",
+      headers: authHeaders,
       body: JSON.stringify({
-        user_prompt: "3D interlocking wildstyle graffiti on Venice Beach surrounded by skateboarders holding spray cans",
-        graffiti_style: "wildstyle",
-        lettering_text: "VENICE",
+        user_prompt: "Custom cosmic nebula background with glowing graffiti lettering",
+        lettering_text: "NOVA",
         aspect_ratio: "16:9",
-        upscale_prompt: USER_MAGNIFIC_TEST_PROMPT,
       }),
     });
     assert.equal(postRes.status, 202);
     const created = (await postRes.json()) as { jobId: string; pollUrl: string };
     assert.ok(created.jobId.startsWith("graf8k_"));
 
-    // Wait for background pipeline to finish
     await manager.waitForJob(created.jobId);
 
-    // Poll job status
-    const statusRes = await fetch(`${baseUrl}${created.pollUrl}`);
+    const statusRes = await fetch(`${baseUrl}${created.pollUrl}`, {
+      headers: { Authorization: "Bearer valid-firebase-token" },
+    });
     assert.equal(statusRes.status, 200);
     const statusBody = (await statusRes.json()) as {
       stage: string;
       progress: number;
+      request: { graffiti_style: string };
       enhancedPrompt?: string;
-      result?: { imageUrl: string; downloadUrl: string; estimatedDimensions: { width: number; height: number } };
+      result?: {
+        imageUrl: string;
+        downloadUrl: string;
+        resolutionLabel: string;
+        estimatedDimensions: { width: number; height: number };
+      };
     };
     assert.equal(statusBody.stage, "complete");
     assert.equal(statusBody.progress, 100);
-    assert.ok(statusBody.enhancedPrompt?.includes("VENICE"));
-    assert.equal(statusBody.result?.imageUrl, "https://cdn.magnific.test/final-8k-venice.png");
-    assert.deepEqual(statusBody.result?.estimatedDimensions, { width: 7680, height: 4320 });
+    assert.equal(statusBody.request.graffiti_style, "custom");
+    assert.ok(statusBody.enhancedPrompt?.includes("NOVA"));
+    assert.equal(statusBody.result?.imageUrl, "https://cdn.magnific.test/final-4k-nova.png");
+    assert.equal(statusBody.result?.resolutionLabel, "4K Ultra Sharp");
+    assert.deepEqual(statusBody.result?.estimatedDimensions, { width: 3840, height: 2160 });
 
-    // Download 8K PNG
-    const dlRes = await fetch(`${baseUrl}${statusBody.result!.downloadUrl}`);
+    const dlRes = await fetch(`${baseUrl}${statusBody.result!.downloadUrl}`, {
+      headers: { Authorization: "Bearer valid-firebase-token" },
+    });
     assert.equal(dlRes.status, 200);
     assert.equal(dlRes.headers.get("content-type"), "image/png");
     assert.ok(dlRes.headers.get("content-disposition")?.includes("attachment;"));

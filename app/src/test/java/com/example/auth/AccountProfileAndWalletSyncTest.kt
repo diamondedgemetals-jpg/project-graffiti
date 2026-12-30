@@ -268,4 +268,16 @@ class AccountProfileAndWalletSyncTest {
         assertEquals("gemini-3.1-flash-lite-image", GeminiCharacterStickerService.MODEL_LITE)
         assertTrue(GeminiCharacterStickerService.VALID_MODELS.contains(GeminiCharacterStickerService.MODEL_LITE))
     }
+
+    @Test
+    fun authManagerGetWebClientIdResolvesDefaultWebClientIdFromResources() {
+        val expectedWebClientId =
+            "612681731576-b6kqh52l32tn3tmkq3lohrjel3tp3d3d.apps.googleusercontent.com"
+        val resId = com.example.R.string.default_web_client_id
+        assertTrue("default_web_client_id resource ID must be non-zero", resId != 0)
+        val resourceValue = context.getString(resId)
+        assertTrue("default_web_client_id string resource must be non-blank", resourceValue.isNotBlank())
+        assertEquals(expectedWebClientId, resourceValue)
+        assertEquals(expectedWebClientId, AuthManager.getWebClientId(context))
+    }
 }

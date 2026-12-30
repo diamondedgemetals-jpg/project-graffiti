@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.TipsAndUpdates
@@ -148,13 +150,15 @@ fun GeminiGraffitiAiCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp)
+                .padding(horizontal = 10.dp, vertical = if (isExpanded) 10.dp else 6.dp)
         ) {
-            // Header
+            // Compact collapsible/expandable tab header (tap bar or toggle button to expand/collapse)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { isExpanded = !isExpanded }
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -165,7 +169,7 @@ fun GeminiGraffitiAiCard(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(26.dp)
+                            .size(24.dp)
                             .background(
                                 ComposeBrush.linearGradient(
                                     listOf(Color(0xFF00DCFF), Color(0xFFFF50B4))
@@ -177,29 +181,22 @@ fun GeminiGraffitiAiCard(
                             imageVector = Icons.Default.AutoAwesome,
                             contentDescription = null,
                             tint = Color.Black,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = "GEMINI AI GRAFFITI DESIGNER",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 0.5.sp,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "Smart Custom Graffiti Graphic & Character Generator",
-                            fontSize = 9.sp,
-                            color = Color(0xFF00DCFF),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "GEMINI AI DESIGNER",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.4.sp,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Card(
                         colors = CardDefaults.cardColors(
                             containerColor = when {
@@ -214,10 +211,10 @@ fun GeminiGraffitiAiCard(
                     ) {
                         Text(
                             text = when {
-                                !wallet.hasPaidAccess -> "🔒 AI LOCKED"
+                                !wallet.hasPaidAccess -> "🔒 LOCKED"
                                 wallet.canUseByok -> "🔑 ∞ AI"
                                 wallet.aiCredits > 0 -> "✨ ${wallet.aiCredits} AI"
-                                else -> "🔒 0 LEFT"
+                                else -> "🔒 0"
                             },
                             fontSize = 8.5.sp,
                             fontWeight = FontWeight.Black,
@@ -227,74 +224,72 @@ fun GeminiGraffitiAiCard(
                                 wallet.aiCredits > 0 -> Color(0xFFFFDC00)
                                 else -> Color(0xFFFF50B4)
                             },
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                         )
                     }
-                    Text(
-                        text = if (isExpanded) "HIDE" else "SHOW",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF8E95AA),
+
+                    OutlinedButton(
+                        onClick = {
+                            onReportAi(
+                                AiReportSurface.AI_DESIGNER,
+                                userPrompt,
+                                GeminiGraffitiService.MODEL
+                            )
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF6B8A)),
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                         modifier = Modifier
-                            .clickable { isExpanded = !isExpanded }
-                            .padding(4.dp)
-                            .testTag("toggle_gemini_ai_card")
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Dedicated non-crowding row below header subtitle for Report AI
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = if (wallet.hasPaidAccess) "AI Designer & Character Tools" else "Paid plan or refill unlocks AI • Report free",
-                    fontSize = 8.5.sp,
-                    color = Color(0xFF8E95AA),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 6.dp)
-                )
-
-                OutlinedButton(
-                    onClick = {
-                        onReportAi(
-                            AiReportSurface.AI_DESIGNER,
-                            userPrompt,
-                            GeminiGraffitiService.MODEL
+                            .height(24.dp)
+                            .testTag("btn_report_gemini_ai")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Flag,
+                            contentDescription = "Report AI",
+                            tint = Color(0xFFFF6B8A),
+                            modifier = Modifier.size(11.dp)
                         )
-                    },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF6B8A)),
-                    shape = RoundedCornerShape(6.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier
-                        .height(28.dp)
-                        .testTag("btn_report_gemini_ai")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Flag,
-                        contentDescription = "Report AI",
-                        tint = Color(0xFFFF6B8A),
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Report AI",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Black,
-                        maxLines = 1
-                    )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF23283D))
+                            .clickable { isExpanded = !isExpanded }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                            .testTag("toggle_gemini_ai_card")
+                    ) {
+                        Text(
+                            text = if (isExpanded) "HIDE" else "OPEN",
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFF00DCFF)
+                        )
+                        Icon(
+                            imageVector = if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                            contentDescription = if (isExpanded) "Collapse Gemini AI tab" else "Expand Gemini AI tab",
+                            tint = Color(0xFF00DCFF),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
 
             AnimatedVisibility(visible = isExpanded) {
-                Column(modifier = Modifier.padding(top = 10.dp)) {
+                Column(modifier = Modifier.padding(top = 8.dp)) {
+                    Text(
+                        text = if (wallet.hasPaidAccess) {
+                            "Smart Custom Graffiti Graphic & Character Generator"
+                        } else {
+                            "Paid plan or refill unlocks AI • Report free"
+                        },
+                        fontSize = 9.sp,
+                        color = Color(0xFF00DCFF),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
                     // Prompt input
                     OutlinedTextField(
                         value = userPrompt,
@@ -591,7 +586,7 @@ fun GeminiGraffitiAiCard(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "👑 4K GEMINI GRAFFITI KING REQUEST",
+                                    text = "👑 4K GEMINI + MAGNIFIC CUSTOM AI",
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Black,
                                     letterSpacing = 0.4.sp,
@@ -643,7 +638,7 @@ fun GeminiGraffitiAiCard(
                                     }
                                     val reqTag = custom4kTagInput.trim().ifBlank { currentConfig.text }
                                     val reqPrompt = userPrompt.trim().ifBlank {
-                                        "Full-color NYC wildstyle graffiti burner with interlocking arrows, neon cyan, lime, yellow, orange & magenta fades, 3D black drop blocks, white highlights, drips and brick wall texture"
+                                        "Custom ultra-sharp 4K graffiti artwork with crisp outlines, rich color depth, and custom background"
                                     }
                                     aiErrorStatus = null
                                     characterStatus = null

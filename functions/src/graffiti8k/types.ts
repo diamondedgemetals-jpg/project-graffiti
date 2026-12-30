@@ -1,4 +1,5 @@
 export const GRAFFITI_STYLES = [
+  "custom",
   "wildstyle",
   "bubble",
   "blockbuster",
@@ -22,8 +23,11 @@ export type GraffitiAspectRatio = (typeof GRAFFITI_ASPECT_RATIOS)[number];
 export const BASE_IMAGE_SIZES = ["1K", "2K", "4K"] as const;
 export type BaseImageSize = (typeof BASE_IMAGE_SIZES)[number];
 
-export const UPSCALER_PROVIDERS = ["magnific", "crisp_edge"] as const;
+export const UPSCALER_PROVIDERS = ["magnific"] as const;
 export type UpscalerProviderName = (typeof UPSCALER_PROVIDERS)[number];
+
+export const TARGET_RESOLUTIONS = ["4k_sharp", "8k"] as const;
+export type TargetResolution = (typeof TARGET_RESOLUTIONS)[number];
 
 export type PipelineStage =
   | "queued"
@@ -38,6 +42,7 @@ export interface GenerateGraffitiRequest {
   graffiti_style?: GraffitiStyle;
   lettering_text?: string;
   aspect_ratio?: GraffitiAspectRatio;
+  target_resolution?: TargetResolution;
   upscaler_provider?: UpscalerProviderName;
   upscale_prompt?: string;
 }
@@ -47,6 +52,7 @@ export interface NormalizedGraffitiRequest {
   graffitiStyle: GraffitiStyle;
   letteringText?: string;
   aspectRatio: GraffitiAspectRatio;
+  targetResolution: TargetResolution;
   upscalerProvider?: UpscalerProviderName;
   upscalePrompt?: string;
 }
@@ -200,6 +206,21 @@ export interface GraffitiJobPublicView {
   };
 }
 
+export function estimate4kDimensions(aspectRatio: GraffitiAspectRatio): { width: number; height: number } {
+  switch (aspectRatio) {
+    case "16:9":
+      return { width: 3840, height: 2160 };
+    case "4:3":
+      return { width: 3840, height: 2880 };
+    case "1:1":
+      return { width: 3072, height: 3072 };
+    case "3:4":
+      return { width: 2880, height: 3840 };
+    case "9:16":
+      return { width: 2160, height: 3840 };
+  }
+}
+
 export function estimate8kDimensions(aspectRatio: GraffitiAspectRatio): { width: number; height: number } {
   switch (aspectRatio) {
     case "16:9":
@@ -213,4 +234,13 @@ export function estimate8kDimensions(aspectRatio: GraffitiAspectRatio): { width:
     case "9:16":
       return { width: 4320, height: 7680 };
   }
+}
+
+export function estimateTargetDimensions(
+  aspectRatio: GraffitiAspectRatio,
+  targetResolution: TargetResolution = "4k_sharp"
+): { width: number; height: number } {
+  return targetResolution === "8k"
+    ? estimate8kDimensions(aspectRatio)
+    : estimate4kDimensions(aspectRatio);
 }

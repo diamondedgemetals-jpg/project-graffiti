@@ -6,14 +6,10 @@ import {
   UpscalerService,
 } from "../types";
 import { MagnificProvider, MagnificProviderOptions } from "./MagnificProvider";
-import {
-  CrispEdgeUpscalerProvider,
-  CrispEdgeUpscalerOptions,
-} from "./CrispEdgeUpscalerProvider";
 
 export const DEFAULT_GRAFFITI_8K_UPSCALE_PROMPT =
-  "ultra-detailed 8k, crisp vector-sharp graffiti outlines, authentic aerosol spray paint mist, " +
-  "micro-droplet texture, realistic concrete/environmental grain, sharp lighting, zero smoothing.";
+  "ultra-sharp high-resolution graffiti artwork, crisp vector-sharp outlines, authentic aerosol spray paint mist, " +
+  "micro-droplet texture, faithful custom background detail, sharp lighting, zero smoothing.";
 
 export interface PollingOptions {
   initialDelayMs?: number;
@@ -103,7 +99,6 @@ export interface CreateUpscalerOptions {
   provider?: UpscalerProviderName;
   fetchImpl?: FetchLike;
   magnific?: MagnificProviderOptions;
-  crispEdge?: CrispEdgeUpscalerOptions;
 }
 
 export function resolveUpscalerProviderName(
@@ -124,13 +119,7 @@ export function resolveUpscalerProviderName(
 }
 
 export function createUpscalerService(options?: CreateUpscalerOptions): UpscalerService {
-  const providerName = resolveUpscalerProviderName(options?.provider);
-  if (providerName === "crisp_edge") {
-    return new CrispEdgeUpscalerProvider({
-      fetchImpl: options?.fetchImpl,
-      ...options?.crispEdge,
-    });
-  }
+  resolveUpscalerProviderName(options?.provider);
   return new MagnificProvider({
     fetchImpl: options?.fetchImpl,
     ...options?.magnific,

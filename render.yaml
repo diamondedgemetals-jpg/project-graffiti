@@ -25,3 +25,9 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: MAGNIFIC_API_KEY
+        sync: false
+      - key: MAGNIFIC_UPSCALE_MODE
+        value: precision_v2
+      - key: GRAFFITI_8K_REQUIRE_AUTH
+        value: "true"

@@ -51,7 +51,7 @@ object GeminiCharacterStickerService {
 
     private const val REST_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
     private const val PER_MODEL_ATTEMPT_TIMEOUT_MS = 30_000L
-    private const val RENDER_BACKEND_TIMEOUT_MS = 70_000L
+    private const val RENDER_BACKEND_TIMEOUT_MS = 120_000L
 
     private const val STICKER_SYSTEM_INSTRUCTION =
         "You are an expert 2D cartoon graffiti character illustrator creating die-cut vinyl stickers. " +
@@ -60,11 +60,11 @@ object GeminiCharacterStickerService {
             "with zero wall texture, zero scenery, zero floor shadow, zero drop shadow, and zero text."
 
     private const val GRAFFITI_KING_4K_SYSTEM_INSTRUCTION =
-        "You are Gemini Graffiti King AI, an elite NYC and European wildstyle street-art muralist. " +
-            "Generate a photorealistic 4K street-art photograph of a giant interlocking wildstyle graffiti burner painted directly onto a weathered multi-tone urban brick wall with real mortar grooves subtly visible beneath the spray paint. " +
-            "Include aggressive directional arrows, razor-sharp interlocking letterforms, vibrant multi-color aerosol gradient fills (electric cyan, toxic lime, acid yellow, flame orange, hot magenta, violet), " +
-            "crisp white specular shine highlights and star glints, thick jet-black ink outlines, deep extruded 3D drop blocks, an outer electric cyan force-field keyline halo, realistic spray mist overspray, vertical paint drips, colorful splatters, and faint layered street tags in the background. " +
-            "Spell any requested tag or word cleanly, prominently, and legibly across the center of the wall."
+        "You are Gemini Graffiti King AI, an elite custom graffiti and street-art illustrator. " +
+            "Generate razor-sharp, ultra-high-resolution 4K custom graffiti artwork that faithfully follows the user's exact prompt, " +
+            "including their custom background, custom environment or surface, custom color palette, custom artistic style, and custom composition. " +
+            "NEVER force a default brick wall or fixed wildstyle burner style unless the user explicitly asks for one. " +
+            "Render crisp clean outlines, rich depth, authentic highlights, and spell any requested word or tag cleanly, prominently, and legibly."
 
     // Flag indicating whether the last generation returned a real AI bitmap
     @Volatile
@@ -73,6 +73,10 @@ object GeminiCharacterStickerService {
     // Tracks which model succeeded on the most recent real AI generation
     @Volatile
     var lastSuccessfulModel: String? = null
+
+    // Tracks which upscaler sharpened the most recent generation (e.g., "magnific")
+    @Volatile
+    var lastGenerationUpscaledBy: String? = null
 
     // Compatibility constant for getEffectiveApiKey() unit tests only (never used by paid AI calls)
     private const val GOOGLE_SERVICES_API_KEY = "AIzaSyDbD3mpUBE9GsAMgY6bjW9qIJfIixiiunY"
@@ -230,22 +234,28 @@ object GeminiCharacterStickerService {
         tagText: String = "",
         aspectRatio: String = "16:9",
         imageSize: String = "4K",
+        targetResolution: String = "4k_sharp",
+        upscaleWithMagnific: Boolean = true,
         customApiKey: String? = null
     ): Result<Bitmap> = withContext(Dispatchers.IO) {
         lastGenerationWasRealAi = false
         lastSuccessfulModel = null
+        lastGenerationUpscaledBy = null
         val cleaned = prompt.trim(' ', '"', '\'', '\t', '\n', '\r')
         val cleanedTag = tagText.trim(' ', '"', '\'', '\t', '\n', '\r').take(24)
         if (cleaned.isBlank() && cleanedTag.isBlank()) {
             return@withContext Result.failure(AiServiceException("BLANK_INPUT", AI_UNAVAILABLE_MESSAGE))
         }
         val tagClause = if (cleanedTag.isNotBlank()) {
-            "Spell the graffiti burner text exactly as \"$cleanedTag\" in huge interlocking wildstyle letters across the wall. "
+            "Spell the graffiti text exactly as \"$cleanedTag\" cleanly, prominently, and legibly. "
         } else {
             ""
         }
-        val enrichedPrompt = "${tagClause}${cleaned.ifBlank { "Full-color NYC wildstyle graffiti burner with arrows, 3D blocks, cyan keyline halo, drips, splatters, and star glints on weathered brick wall" }}. " +
-            "Ultra-sharp 4K photorealistic street photography, natural brick wall texture and mortar lines showing through aerosol paint, vibrant cyan/lime/yellow/orange/magenta/purple fades, crisp black outlines, white highlights, authentic drips and background street tags."
+        val customDescription = cleaned.ifBlank {
+            "Custom high-detail graffiti artwork with crisp outlines and rich color depth"
+        }
+        val enrichedPrompt = "${tagClause}${customDescription}. " +
+            "Ultra-sharp 4K output honoring the exact custom background, colors, style, and composition requested."
         val explicitKey = customApiKey?.trim()
         if (!explicitKey.isNullOrBlank() && explicitKey.length < 20) {
             return@withContext Result.failure(AiServiceException("INVALID_BYOK_KEY", AI_UNAVAILABLE_MESSAGE))
@@ -273,7 +283,11 @@ object GeminiCharacterStickerService {
             promptText = enrichedPrompt,
             systemInstruction = GRAFFITI_KING_4K_SYSTEM_INSTRUCTION,
             aspectRatio = aspectRatio,
-            imageSize = imageSize
+            imageSize = imageSize,
+            extraParams = mapOf(
+                "upscaleWithMagnific" to upscaleWithMagnific,
+                "targetResolution" to targetResolution
+            )
         )
         if (serverResult != null) {
             if (serverResult.isSuccess) {
@@ -289,7 +303,8 @@ object GeminiCharacterStickerService {
         promptText: String,
         systemInstruction: String,
         aspectRatio: String,
-        imageSize: String?
+        imageSize: String?,
+        extraParams: Map<String, Any> = emptyMap()
     ): Result<Bitmap>? {
         if (!RenderBackendClient.isConfigured()) return null
         val payload = linkedMapOf<String, Any>(
@@ -301,6 +316,7 @@ object GeminiCharacterStickerService {
         if (!imageSize.isNullOrBlank()) {
             payload["imageSize"] = imageSize
         }
+        payload.putAll(extraParams)
         return try {
             withTimeout(RENDER_BACKEND_TIMEOUT_MS) {
                 val res = RenderBackendClient.call(functionName, payload)
@@ -338,6 +354,7 @@ object GeminiCharacterStickerService {
                     return@withTimeout Result.failure(AiServiceException("NO_IMAGE_PART", AI_UNAVAILABLE_MESSAGE))
                 }
                 lastSuccessfulModel = (data["model"] as? String)?.takeIf { it.isNotBlank() } ?: MODEL_NAME
+                lastGenerationUpscaledBy = (data["upscaledBy"] as? String)?.takeIf { it.isNotBlank() }
                 Result.success(decoded)
             }
         } catch (e: TimeoutCancellationException) {

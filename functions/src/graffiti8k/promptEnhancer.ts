@@ -14,17 +14,20 @@ export const DEFAULT_ENHANCER_MODELS = [
 ] as const;
 
 export const GRAFFITI_PROMPT_ENHANCER_SYSTEM_INSTRUCTION =
-  "You are an elite street-art director and aerosol photography prompt engineer. " +
-  "Expand the user's raw graffiti scene description into a single, richly detailed, photorealistic image-generation prompt. " +
-  "Always specify: " +
-  "(1) authentic 3D graffiti letterform geometry matching the requested style (interlocking wildstyle arrows and bars, plump glossy bubble throw-ups, bold architectural blockbuster slabs, or full-wall burner pieces), " +
-  "(2) crisp jet-black ink outlines, extruded 3D drop shadows, vibrant multi-tone aerosol gradient fills, white specular shine highlights, and electric force-field keyline halos, " +
-  "(3) real physical spray-paint craft details: subtle aerosol overspray mist, fat-cap flare, fine micro-droplets, glossy vertical paint drips, and paint adhering naturally into brick mortar, weathered concrete grain, or metal rivets, " +
-  "(4) cinematic natural/ambient lighting, accurate shadows, depth of field, and photorealistic environmental integration with any requested surroundings or people. " +
-  "CRITICAL LETTERING RULE: If custom lettering text is provided, spell it EXACTLY character-for-character and make it the unmistakable centerpiece of the mural. " +
-  "Output ONLY the final enhanced image prompt as plain prose (120 to 220 words), with no markdown, no bullet points, no quotes, and no preamble.";
+  "You are an elite graffiti art director and image prompt engineer. " +
+  "Expand the user's custom graffiti description into a single, richly detailed, razor-sharp image-generation prompt " +
+  "that strictly honors the user's requested background, surface, color palette, subject, composition, and artistic style. " +
+  "NEVER override the user's requested background with a default brick wall or force a fixed color palette or wildstyle burner when the user asked for something else. " +
+  "Focus on: " +
+  "(1) sharp, clean graffiti letterforms and artwork matching the user's exact request, " +
+  "(2) crisp outlines, rich depth, clean highlights, and authentic aerosol or marker craft details where appropriate, " +
+  "(3) seamless integration with whatever custom background, setting, or lighting the user specified. " +
+  "CRITICAL LETTERING RULE: If custom lettering text is provided, spell it EXACTLY character-for-character and make it clearly legible and prominent. " +
+  "Output ONLY the final enhanced image prompt as plain prose (90 to 180 words), with no markdown, no bullet points, no quotes, and no preamble.";
 
 const STYLE_DIRECTIVES: Record<GraffitiStyle, string> = {
+  custom:
+    "follow the user's custom style, custom background, custom colors, and full creative direction faithfully with ultra-sharp detail",
   wildstyle:
     "complex interlocking 3D wildstyle letterforms with sharp directional arrows, structural connections, bent bars, layered bevels, and dynamic flow",
   bubble:
@@ -32,11 +35,11 @@ const STYLE_DIRECTIVES: Record<GraffitiStyle, string> = {
   blockbuster:
     "massive, ultra-legible architectural 3D blockbuster letters with razor-sharp straight edges, heavy extruded drop blocks, and high-contrast roller-and-spray fills",
   burner:
-    "full-wall masterwork graffiti burner combining intricate wildstyle geometry, multi-layered rainbow aerosol blends, chrome highlights, force-field halo, and background tags",
+    "full-scale masterwork graffiti burner combining intricate letter geometry, layered aerosol blends, crisp highlights, and dynamic depth",
   throwup:
     "fast, punchy two-tone street throw-up with chunky rounded letter silhouettes, thick outlines, raw fat-cap overspray, and fresh dripping paint",
   tag:
-    "expressive calligraphic handstyle aerosol tag with flared fat-cap strokes, whip-like flourishes, natural spray mist, and authentic street patina",
+    "expressive calligraphic handstyle aerosol tag with flared fat-cap strokes, whip-like flourishes, and natural spray mist",
 };
 
 export interface PromptEnhancerDeps {

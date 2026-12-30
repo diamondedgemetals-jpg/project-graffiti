@@ -37,8 +37,8 @@ test("generateGraffitiArtHandler defaults to 4K 16:9 on gemini-3.1-flash-image a
   };
 
   const res = await generateGraffitiArtHandler(
-    { prompt: "Wildstyle KING burner on brick wall" },
-    { apiKey: "test-server-key", fetchImpl: fakeFetch }
+    { prompt: "Custom neon chrome graffiti floating in outer space" },
+    { apiKey: "test-server-key", fetchImpl: fakeFetch, magnificApiKey: "" }
   );
 
   assert.equal(res.ok, true);
@@ -48,6 +48,67 @@ test("generateGraffitiArtHandler defaults to 4K 16:9 on gemini-3.1-flash-image a
   const genCfg = capturedBody.generationConfig as { imageConfig: { aspectRatio: string; imageSize: string } };
   assert.equal(genCfg.imageConfig.aspectRatio, "16:9");
   assert.equal(genCfg.imageConfig.imageSize, "4K");
+  const sysText = String(
+    (capturedBody.systemInstruction as { parts: Array<{ text: string }> }).parts[0].text
+  );
+  assert.ok(sysText.includes("NEVER force a default brick wall"));
+});
+
+test("generateGraffitiArtHandler sharpens 4K Gemini output with Magnific AI when upscaler is configured", async () => {
+  const fakeFetch: typeof fetch = async (url) => {
+    if (String(url).includes("generativelanguage.googleapis.com")) {
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: {
+                parts: [{ inlineData: { mimeType: "image/png", data: "YmFzZTRr" } }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (String(url) === "https://cdn.magnific.test/sharp4k.png") {
+      return new Response(Buffer.from("sharp4k-bytes"), {
+        status: 200,
+        headers: { "Content-Type": "image/png" },
+      });
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  let requestedScale = 0;
+  const res = await generateGraffitiArtHandler(
+    { prompt: "Custom tropical sunset graffiti", targetResolution: "4k_sharp" },
+    {
+      apiKey: "test-server-key",
+      fetchImpl: fakeFetch,
+      upscaler: {
+        name: "magnific",
+        async upscale(req) {
+          requestedScale = req.scaleFactor ?? 0;
+          return {
+            provider: "magnific",
+            externalJobId: "mag-1",
+            imageUrl: "https://cdn.magnific.test/sharp4k.png",
+            mimeType: "image/png",
+            scaleFactor: requestedScale,
+            targetResolutionLabel: "4K Ultra Sharp",
+            estimatedDimensions: { width: 3840, height: 2160 },
+          };
+        },
+      },
+    }
+  );
+
+  assert.equal(res.ok, true);
+  assert.equal(requestedScale, 2);
+  assert.equal(res.upscaledBy, "magnific");
+  assert.equal(res.resolutionLabel, "4K Ultra Sharp");
+  assert.equal(res.imageBase64, Buffer.from("sharp4k-bytes").toString("base64"));
 });
 
 test("generateStickerHandler falls back on 404/429/503 and rejects safety blocks", async () => {

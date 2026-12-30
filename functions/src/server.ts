@@ -258,7 +258,7 @@ export function createAppServer(deps: ServerDeps = createFirebaseDeps()): http.S
       }
 
       if (method === "POST" && pathname === "/api/generate-graffiti") {
-        if (process.env.GRAFFITI_8K_REQUIRE_AUTH === "true") {
+        if (process.env.GRAFFITI_8K_REQUIRE_AUTH !== "false") {
           const token = extractBearerToken(req);
           await deps.verifyIdToken(token);
         }
@@ -280,6 +280,10 @@ export function createAppServer(deps: ServerDeps = createFirebaseDeps()): http.S
 
       const downloadMatch = /^\/api\/generate-graffiti\/([^/]+)\/download$/.exec(pathname);
       if (method === "GET" && downloadMatch) {
+        if (process.env.GRAFFITI_8K_REQUIRE_AUTH !== "false") {
+          const token = extractBearerToken(req);
+          await deps.verifyIdToken(token);
+        }
         const jobId = decodeURIComponent(downloadMatch[1]);
         const file = await graffiti8k.getDownloadableImage(jobId);
         res.writeHead(200, {
@@ -294,6 +298,10 @@ export function createAppServer(deps: ServerDeps = createFirebaseDeps()): http.S
 
       const statusMatch = /^\/api\/generate-graffiti\/([^/]+)$/.exec(pathname);
       if (method === "GET" && statusMatch) {
+        if (process.env.GRAFFITI_8K_REQUIRE_AUTH !== "false") {
+          const token = extractBearerToken(req);
+          await deps.verifyIdToken(token);
+        }
         const jobId = decodeURIComponent(statusMatch[1]);
         const job = graffiti8k.getJob(jobId);
         sendJson(res, 200, job);
@@ -309,6 +317,11 @@ export function createAppServer(deps: ServerDeps = createFirebaseDeps()): http.S
           pubsubConfigured: Boolean(deps.pubSubPublisher),
           pubsubTopic: pubSubCfg.cloudEventsTopic,
           aiConfigured: Boolean(deps.aiDeps?.apiKey?.trim() || process.env.GEMINI_API_KEY?.trim()),
+          magnificConfigured: Boolean(
+            deps.aiDeps?.magnificApiKey?.trim() ||
+            process.env.MAGNIFIC_API_KEY?.trim() ||
+            process.env.FREEPIK_API_KEY?.trim()
+          ),
         });
         return;
       }

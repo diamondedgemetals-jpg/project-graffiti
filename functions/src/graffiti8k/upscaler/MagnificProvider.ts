@@ -65,7 +65,7 @@ export class MagnificProvider implements UpscalerService {
     const envMode = process.env.MAGNIFIC_UPSCALE_MODE?.trim().toLowerCase();
     this.mode =
       options?.mode ??
-      (envMode === "precision_v2" ? "precision_v2" : "creative");
+      (envMode === "creative" ? "creative" : "precision_v2");
     // Keep creativity & fractality low-to-medium so custom graffiti lettering geometry never warps.
     this.creativity = options?.creativity ?? 1;
     this.fractality = options?.fractality ?? -1;
@@ -86,7 +86,7 @@ export class MagnificProvider implements UpscalerService {
     ).trim();
     if (!key) {
       throw new Graffiti8kError(
-        "MAGNIFIC_API_KEY is not configured. Set MAGNIFIC_API_KEY in .env or switch UPSCALER_PROVIDER=crisp_edge.",
+        "MAGNIFIC_API_KEY is not configured. Set MAGNIFIC_API_KEY in environment variables.",
         {
           statusCode: 503,
           code: "MAGNIFIC_NOT_CONFIGURED",
@@ -119,7 +119,11 @@ export class MagnificProvider implements UpscalerService {
     onProgress?: (event: UpscaleProgressEvent) => void
   ): Promise<UpscaleResult> {
     const apiKey = this.resolveApiKey();
-    const scaleFactor = request.scaleFactor ?? 4;
+    const scaleFactor = request.scaleFactor ?? 2;
+    const resolutionLabel = scaleFactor >= 4 ? "8K Ultra HD" : "4K Ultra Sharp";
+    const defaultDimensions = scaleFactor >= 4
+      ? { width: 7680, height: 4320 }
+      : { width: 3840, height: 2160 };
     const upscalePrompt = request.prompt?.trim() || DEFAULT_GRAFFITI_8K_UPSCALE_PROMPT;
     const webhookUrl = request.webhookUrl ?? this.defaultWebhookUrl;
     const endpoint = `${this.baseUrl}${this.getEndpointPath()}`;
@@ -182,8 +186,8 @@ export class MagnificProvider implements UpscalerService {
         imageUrl: immediateGenerated[0],
         mimeType: "image/png",
         scaleFactor,
-        targetResolutionLabel: "8K Ultra HD",
-        estimatedDimensions: { width: 7680, height: 4320 },
+        targetResolutionLabel: resolutionLabel,
+        estimatedDimensions: defaultDimensions,
       };
     }
 
@@ -259,8 +263,8 @@ export class MagnificProvider implements UpscalerService {
               imageUrl,
               mimeType: "image/png",
               scaleFactor,
-              targetResolutionLabel: "8K Ultra HD",
-              estimatedDimensions: { width: 7680, height: 4320 },
+              targetResolutionLabel: resolutionLabel,
+              estimatedDimensions: defaultDimensions,
             },
           };
         }

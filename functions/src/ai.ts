@@ -1,3 +1,6 @@
+import { MagnificProvider } from "./graffiti8k/upscaler/MagnificProvider";
+import { UpscalerService } from "./graffiti8k/types";
+
 export const GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 export const PER_ATTEMPT_TIMEOUT_MS = 55_000;
 
@@ -15,11 +18,11 @@ export const ALLOWED_ASPECT_RATIOS = ["1:1", "16:9", "4:3", "3:4", "9:16"] as co
 export const ALLOWED_IMAGE_SIZES = ["1K", "2K", "4K"] as const;
 
 export const GRAFFITI_KING_4K_SYSTEM_INSTRUCTION =
-  "You are Gemini Graffiti King AI, an elite NYC and European wildstyle street-art muralist. " +
-  "Generate a photorealistic 4K street-art photograph of a giant interlocking wildstyle graffiti burner painted directly onto a weathered multi-tone urban brick wall with real mortar grooves subtly visible beneath the spray paint. " +
-  "Include aggressive directional arrows, razor-sharp interlocking letterforms, vibrant multi-color aerosol gradient fills (electric cyan, toxic lime, acid yellow, flame orange, hot magenta, violet), " +
-  "crisp white specular shine highlights and star glints, thick jet-black ink outlines, deep extruded 3D drop blocks, an outer electric cyan force-field keyline halo, realistic spray mist overspray, vertical paint drips, colorful splatters, and faint layered street tags in the background. " +
-  "Spell any requested tag or word cleanly, prominently, and legibly across the center of the wall.";
+  "You are Gemini Graffiti King AI, an elite custom graffiti and street-art illustrator. " +
+  "Generate razor-sharp, ultra-high-resolution 4K custom graffiti artwork that faithfully follows the user's exact prompt, " +
+  "including their custom background, custom environment or surface, custom color palette, custom artistic style, and custom composition. " +
+  "NEVER force a default brick wall or fixed wildstyle burner style unless the user explicitly asks for one. " +
+  "Render crisp clean outlines, rich depth, authentic highlights, and spell any requested word or tag cleanly, prominently, and legibly.";
 
 export const TEXT_ALLOWED_MODELS = [
   "gemini-3.5-flash-lite",
@@ -48,6 +51,8 @@ export interface AiHandlerDeps {
   fetchImpl?: FetchLike;
   apiKey?: string;
   timeoutMs?: number;
+  magnificApiKey?: string;
+  upscaler?: UpscalerService;
 }
 
 export interface GenerateStickerSuccess {
@@ -55,6 +60,8 @@ export interface GenerateStickerSuccess {
   model: string;
   mimeType: string;
   imageBase64: string;
+  upscaledBy?: "magnific";
+  resolutionLabel?: string;
 }
 
 export interface GenerateTextSuccess {
@@ -400,7 +407,79 @@ export async function generateGraffitiArtHandler(
   body: Record<string, unknown>,
   deps?: AiHandlerDeps
 ): Promise<GenerateStickerSuccess> {
-  return runImageGeneration(body, "16:9", "4K", GRAFFITI_KING_4K_SYSTEM_INSTRUCTION, deps);
+  const baseResult = await runImageGeneration(
+    body,
+    "16:9",
+    "4K",
+    GRAFFITI_KING_4K_SYSTEM_INSTRUCTION,
+    deps
+  );
+
+  const shouldUpscale = body.upscaleWithMagnific !== false;
+  const magnificKey = (
+    deps?.magnificApiKey ??
+    process.env.MAGNIFIC_API_KEY ??
+    process.env.FREEPIK_API_KEY ??
+    ""
+  ).trim();
+
+  if (!shouldUpscale || (!deps?.upscaler && !magnificKey)) {
+    return baseResult;
+  }
+
+  const rawTarget = typeof body.targetResolution === "string"
+    ? body.targetResolution.trim().toLowerCase()
+    : "4k_sharp";
+  const scaleFactor: 2 | 4 = rawTarget === "8k" ? 4 : 2;
+  const fetchImpl = resolveFetch(deps);
+
+  try {
+    const upscaler =
+      deps?.upscaler ??
+      new MagnificProvider({
+        apiKey: magnificKey,
+        fetchImpl,
+      });
+
+    const upscaled = await upscaler.upscale({
+      imageBase64: baseResult.imageBase64,
+      mimeType: baseResult.mimeType,
+      scaleFactor,
+    });
+
+    if (upscaled.imageBase64 && upscaled.imageBase64.trim().length > 0) {
+      return {
+        ok: true,
+        model: baseResult.model,
+        mimeType: upscaled.mimeType || baseResult.mimeType,
+        imageBase64: upscaled.imageBase64.trim(),
+        upscaledBy: "magnific",
+        resolutionLabel: upscaled.targetResolutionLabel,
+      };
+    }
+
+    if (upscaled.imageUrl) {
+      const dl = await fetchImpl(upscaled.imageUrl);
+      if (dl.ok) {
+        const buf = Buffer.from(await dl.arrayBuffer());
+        if (buf.byteLength > 0) {
+          return {
+            ok: true,
+            model: baseResult.model,
+            mimeType: dl.headers.get("content-type") || upscaled.mimeType || baseResult.mimeType,
+            imageBase64: buf.toString("base64"),
+            upscaledBy: "magnific",
+            resolutionLabel: upscaled.targetResolutionLabel,
+          };
+        }
+      }
+    }
+  } catch (err) {
+    // Graceful fallback: return the base 4K Gemini artwork if Magnific fails transiently.
+    console.warn("Magnific sharpening skipped, returning 4K Gemini output:", err);
+  }
+
+  return baseResult;
 }
 
 async function runTextGeneration(

@@ -23,9 +23,9 @@ android {
     applicationId = "com.aistudio.graffiti.qpmkrz"
     minSdk = 24
     targetSdk = 36
-    // Must stay monotonically above the last uploaded Play Store build (10948 / 3.18.23).
-    versionCode = 10949
-    versionName = "3.18.24"
+    // Must stay monotonically above the last uploaded Play Store build (10950 / 3.18.25).
+    versionCode = 10951
+    versionName = "3.18.26"
 
     val renderApiBaseUrl = (System.getenv("RENDER_API_BASE_URL")
       ?: keystoreProps.getProperty("renderApiBaseUrl")
@@ -76,9 +76,10 @@ android {
         ?: keystoreProps.getProperty("admobRewardedSuffix")
         ?: ""
       buildConfigField("String", "ADMOB_REWARDED_SUFFIX", "\"$rewardedSuffix\"")
+      val skipR8 = providers.gradleProperty("skipReleaseR8").orNull?.toBoolean() == true
       isCrunchPngs = false
-      isMinifyEnabled = true
-      isShrinkResources = true
+      isMinifyEnabled = !skipR8
+      isShrinkResources = !skipR8
       ndk {
         debugSymbolLevel = "FULL"
       }
@@ -104,18 +105,45 @@ android {
     buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+  bundle {
+    language {
+      enableSplit = true
+    }
+    density {
+      enableSplit = true
+    }
+    abi {
+      enableSplit = true
+    }
+  }
+  packaging {
+    resources {
+      excludes += setOf(
+        "/META-INF/{AL2.0,LGPL2.1}",
+        "META-INF/DEPENDENCIES",
+        "META-INF/LICENSE*",
+        "META-INF/NOTICE*",
+        "DebugProbesKt.bin"
+      )
+    }
+  }
   dependenciesInfo {
     includeInApk = true
     includeInBundle = true
   }
 }
 
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
+// Configure the Secrets Gradle Plugin to use .env and .env.example files.
+// Never leak backend API keys or server-only env vars into Android BuildConfig.
 secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-  ignoreList.add("GEMINI_API_KEY")
+  ignoreList.add("FIREBASE_.*")
+  ignoreList.add("GEMINI_.*")
+  ignoreList.add("MAGNIFIC_.*")
+  ignoreList.add("GRAFFITI_8K_.*")
+  ignoreList.add("RENDER_.*")
+  ignoreList.add("PORT")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
